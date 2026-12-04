@@ -16,10 +16,33 @@ from tests.conftest import TestingSession
 def test_register_login_and_profile(client, registered):
     data, headers = registered
     assert data["user"]["username"] == "an.nguyen"
+    assert data["user"]["display_name"] == "an.nguyen"
+    assert data["user"]["display_name_completed"] is False
 
     profile = client.get("/api/v1/users/an.nguyen", headers=headers)
     assert profile.status_code == 200
     assert profile.json()["followers_count"] == 0
+
+    invalid_short = client.patch("/api/v1/users/me/display-name", headers=headers, json={"display_name": "Ab123"})
+    invalid_symbol = client.patch("/api/v1/users/me/display-name", headers=headers, json={"display_name": "Abcdef-1"})
+    invalid_space = client.patch("/api/v1/users/me/display-name", headers=headers, json={"display_name": "Abc def"})
+    invalid_title = client.patch("/api/v1/users/me/display-name", headers=headers, json={"display_name": "Dr.John7"})
+    invalid_long = client.patch("/api/v1/users/me/display-name", headers=headers, json={"display_name": "Abcdefghijklmnopq"})
+    assert invalid_short.status_code == 422
+    assert invalid_symbol.status_code == 422
+    assert invalid_space.status_code == 422
+    assert invalid_title.status_code == 422
+    assert invalid_long.status_code == 422
+
+    completed = client.patch(
+        "/api/v1/users/me/display-name",
+        headers=headers,
+        json={"display_name": "Abc_12", "phone_number": "+84 912 345 678"},
+    )
+    assert completed.status_code == 200
+    assert completed.json()["display_name_completed"] is True
+    assert completed.json()["display_name"] == "Abc_12"
+    assert completed.json()["phone_number"] == "+84 912 345 678"
 
     login = client.post("/api/v1/auth/login", json={"login": "an.nguyen", "password": "Password123!"})
     assert login.status_code == 200
@@ -102,7 +125,6 @@ def test_follow_and_notification(client, registered):
         json={
             "email": "linh@example.com",
             "username": "linh.tran",
-            "display_name": "Linh Tran",
             "password": "Password123!",
         },
     ).json()
@@ -144,6 +166,7 @@ def test_ai_assistant_requires_opt_in_and_supports_all_actions(client, registere
     assert "ai_assistant_enabled" not in client.get(
         "/api/v1/users/an.nguyen", headers=headers
     ).json()
+    assert "phone_number" not in client.get("/api/v1/users/an.nguyen", headers=headers).json()
 
     mocked_gemini = AsyncMock(
         return_value=AssistantResult(
@@ -178,7 +201,7 @@ def test_ai_assistant_requires_opt_in_and_supports_all_actions(client, registere
     assert any("kiến thức thiên văn" in call.kwargs["prompt"] for call in mocked_gemini.await_args_list)
 
 
-def test_image_upload_labels_ai_generated_and_accepts_real(
+def test_image_upload_warns_for_ai_generated_and_accepts_real(
     client, registered, monkeypatch, test_upload_dir
 ):
     _, headers = registered
@@ -195,7 +218,8 @@ def test_image_upload_labels_ai_generated_and_accepts_real(
         files={"file": ("fake.png", b"fake image bytes", "image/png")},
     )
     assert flagged.status_code == 201, flagged.text
-    assert flagged.json()["is_ai_generated"] is True
+    assert flagged.json()["ai_moderation_status"] == "review"
+    assert flagged.json()["ai_fake_score"] == 0.98
     assert len(list(test_upload_dir.iterdir())) == 1
 
     monkeypatch.setattr(
@@ -210,14 +234,14 @@ def test_image_upload_labels_ai_generated_and_accepts_real(
     )
     assert accepted.status_code == 201, accepted.text
     assert accepted.json()["mime_type"] == "image/png"
-    assert accepted.json()["is_ai_generated"] is False
+    assert accepted.json()["ai_moderation_status"] == "clear"
+    assert accepted.json()["ai_fake_score"] == 0.03
     assert len(list(test_upload_dir.iterdir())) == 2
     with TestingSession() as db:
         assert db.scalar(select(func.count()).select_from(Media)) == 2
-        assert db.scalar(select(func.count()).select_from(Media).where(Media.is_ai_generated.is_(True))) == 1
 
 
-def test_image_upload_continues_unlabeled_when_model_is_unavailable(
+def test_image_upload_marks_unavailable_model_for_manual_review(
     client, registered, monkeypatch, test_upload_dir
 ):
     _, headers = registered
@@ -233,7 +257,8 @@ def test_image_upload_continues_unlabeled_when_model_is_unavailable(
         files={"file": ("photo.jpg", b"image bytes", "image/jpeg")},
     )
     assert response.status_code == 201, response.text
-    assert response.json()["is_ai_generated"] is None
+    assert response.json()["ai_moderation_status"] == "unavailable"
+    assert response.json()["ai_fake_score"] is None
     assert len(list(test_upload_dir.iterdir())) == 1
 
 
@@ -418,7 +443,6 @@ def test_admin_moderates_report(client, registered):
         json={
             "email": "other@example.com",
             "username": "other.user",
-            "display_name": "Other User",
             "password": "Password123!",
         },
     ).json()

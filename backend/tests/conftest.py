@@ -61,7 +61,6 @@ def registered(client):
         json={
             "email": "an@example.com",
             "username": "an.nguyen",
-            "display_name": "An Nguyen",
             "password": "Password123!",
         },
     )
