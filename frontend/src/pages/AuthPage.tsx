@@ -59,7 +59,7 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
         <div><p className="eyebrow">{recovering ? 'KHÔI PHỤC TÀI KHOẢN' : register ? 'TẠO TÀI KHOẢN' : 'CHÀO MỪNG TRỞ LẠI'}</p><h2>{mode === 'forgot' ? 'Quên mật khẩu' : mode === 'reset' ? 'Đặt lại mật khẩu' : register ? 'Tham gia KMAgram' : 'Đăng nhập'}</h2></div>
         <form onSubmit={submit} key={mode}>
           <fieldset className="feature-fieldset" disabled={busy}>
-          {register && <><label>Tên hiển thị<input name="display_name" required placeholder="Nguyễn Văn An" /></label><label>Username<input name="username" required minLength={3} placeholder="an.nguyen" /></label><label>Email<input name="email" type="email" required placeholder="an@example.com" /></label></>}
+          {register && <><label>Username<input name="username" required minLength={3} maxLength={30} pattern="[a-zA-Z0-9_.]+" placeholder="an.nguyen" /></label><label>Email<input name="email" type="email" required placeholder="an@example.com" /></label></>}
           {mode === 'login' && <label>Email hoặc username<input name="login" required autoComplete="username" placeholder="an.nguyen" /></label>}
           {mode === 'forgot' && <label>Email đăng ký<input name="email" type="email" required autoComplete="email" placeholder="an@example.com" /></label>}
           {mode === 'reset' && <label>Mã đặt lại mật khẩu<input value={resetToken} onChange={(event) => setResetToken(event.target.value)} required autoComplete="off" /></label>}

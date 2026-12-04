@@ -63,6 +63,11 @@ export function Composer({ onCreated, variant = 'post' }: { onCreated: (post: Po
         uploaded.push(await api<Media>('/media', { method: 'POST', body }));
       }
       setMedia((current) => [...current, ...uploaded]);
+      if (uploaded.some((item) => item.ai_moderation_status === 'review')) {
+        setError('Một ảnh bị AI đánh dấu cần xem xét. Đây chỉ là cảnh báo tự động; bạn vẫn có thể đăng ảnh.');
+      } else if (uploaded.some((item) => item.ai_moderation_status === 'unavailable')) {
+        setError('Không thể kiểm tra AI một số ảnh. Bạn vẫn có thể tiếp tục đăng; hãy tự xem xét nội dung.');
+      }
     } catch (reason) {
       setMedia((current) => [...current, ...uploaded]);
       setError((reason as Error).message);
@@ -117,7 +122,6 @@ export function Composer({ onCreated, variant = 'post' }: { onCreated: (post: Po
                 {item.mime_type.startsWith('video/')
                   ? <video src={item.url} controls />
                   : <img src={item.url} alt="Ảnh chuẩn bị đăng" />}
-                {item.is_ai_generated && <span className="ai-image-label"><Sparkles size={14} /> Ảnh do AI tạo</span>}
                 <button className="media-remove" onClick={() => removeMedia(item)} aria-label="Xóa tệp"><X /></button>
                 {user.ai_assistant_enabled && item.mime_type.startsWith('image/') && (
                   <button className="media-caption" onClick={() => { setCaptionTarget(item); setAiOpen(false); }} aria-label="Trò chuyện với AI để tạo caption">

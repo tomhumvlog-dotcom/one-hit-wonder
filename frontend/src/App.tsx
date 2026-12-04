@@ -12,6 +12,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import { AdminPage } from './pages/AdminPage';
 import { ShortsPage } from './pages/ShortsPage';
 import { PostPage } from './pages/PostPage';
+import { DisplayNamePage } from './pages/DisplayNamePage';
 
 type AuthValue = { user: User | null; setUser: (user: User | null) => void; logout: () => Promise<void> };
 const AuthContext = createContext<AuthValue | null>(null);
@@ -19,7 +20,14 @@ export const useAuth = () => useContext(AuthContext)!;
 
 function Protected() {
   const { user } = useAuth();
-  return user ? <AppShell><Outlet /></AppShell> : <Navigate to="/auth" replace />;
+  if (!user) return <Navigate to="/auth" replace />;
+  if (user.display_name_completed === false) return <Navigate to="/complete-profile" replace />;
+  return <AppShell><Outlet /></AppShell>;
+}
+
+function RequireUser() {
+  const { user } = useAuth();
+  return user ? <Outlet /> : <Navigate to="/auth" replace />;
 }
 
 export default function App() {
@@ -30,16 +38,6 @@ export default function App() {
     updateUser(next);
     if (next) localStorage.setItem('user', JSON.stringify(next));
     else localStorage.removeItem('user');
-  }, []);
-  useEffect(() => {
-    const savedTheme = localStorage.getItem('theme') || 'dark';
-    document.documentElement.dataset.theme = savedTheme;
-    if (savedTheme === 'system') {
-      const media = window.matchMedia('(prefers-color-scheme: light)');
-      const apply = () => { document.documentElement.dataset.theme = media.matches ? 'light' : 'dark'; };
-      apply(); media.addEventListener('change', apply);
-      return () => media.removeEventListener('change', apply);
-    }
   }, []);
   useEffect(() => {
     if (!user?.id || !localStorage.getItem('access_token')) return;
@@ -57,9 +55,12 @@ export default function App() {
   return (
     <AuthContext.Provider value={{ user, setUser, logout }}>
       <Routes>
-        <Route path="/auth" element={user ? <Navigate to="/" replace /> : <AuthPage />} />
-        <Route path="/forgot-password" element={user ? <Navigate to="/" replace /> : <AuthPage initialMode="forgot" />} />
-        <Route path="/reset-password" element={user ? <Navigate to="/" replace /> : <AuthPage initialMode="reset" />} />
+        <Route path="/auth" element={user ? <Navigate to={user.display_name_completed ? '/' : '/complete-profile'} replace /> : <AuthPage />} />
+        <Route path="/forgot-password" element={user ? <Navigate to={user.display_name_completed ? '/' : '/complete-profile'} replace /> : <AuthPage initialMode="forgot" />} />
+        <Route path="/reset-password" element={user ? <Navigate to={user.display_name_completed ? '/' : '/complete-profile'} replace /> : <AuthPage initialMode="reset" />} />
+        <Route element={<RequireUser />}>
+          <Route path="/complete-profile" element={user?.display_name_completed === false ? <DisplayNamePage /> : <Navigate to="/" replace />} />
+        </Route>
         <Route element={<Protected />}>
           <Route path="/" element={<FeedPage mode="home" />} />
           <Route path="/following" element={<FeedPage mode="following" />} />
