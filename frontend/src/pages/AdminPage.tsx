@@ -1,14 +1,15 @@
 import { CheckCircle2, Flag, ShieldAlert } from 'lucide-react';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import { api } from '../api';
 import { useAuth } from '../App';
+import { api } from '../api';
 import { Empty, ErrorState, Loading } from '../components/States';
 import { ModerationActions } from '../components/ModerationActions';
 import type { Page } from '../types';
 
 type Report = { id: string; reporter_id: string; post_id?: string; user_id?: string; reason: string; details?: string; status: 'open' | 'reviewing' | 'resolved' | 'rejected'; resolution_note?: string; created_at: string };
 type Target = { kind: 'posts' | 'users'; id: string };
+type ModerationCase = { id: string; user_id: string; media_id?: string | null; has_evidence?: boolean; content_type: string; content_snapshot?: string | null; score: number; category: string; rationale: string; policy_url: string; status: 'rejected' | 'appealed' | 'approved' | 'upheld'; appeal_message?: string | null; resolution_note?: string | null; created_at: string };
 
 function ReportCard({ report, onUpdate }: { report: Report; onUpdate: (report: Report) => void }) {
   const [note, setNote] = useState(report.resolution_note || '');
@@ -41,6 +42,58 @@ function ReportCard({ report, onUpdate }: { report: Report; onUpdate: (report: R
       {error && <p className="form-error" role="alert">{error}</p>}
     </div>
   </article>;
+}
+
+function ModerationAppealsQueue() {
+  const [items, setItems] = useState<ModerationCase[]>([]);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState('');
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const evidenceUrl = (id: string) => `${import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'}/admin/moderation-cases/${id}/evidence`;
+  const load = useCallback(async () => {
+    setBusy(true); setError('');
+    try {
+      const page = await api<Page<ModerationCase>>('/admin/moderation-cases?offset=0&limit=100&case_status=appealed');
+      setItems(page.items);
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const resolve = async (item: ModerationCase, status: 'approved' | 'upheld') => {
+    setSavingId(item.id); setError('');
+    try {
+      await api(`/admin/moderation-cases/${item.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status, resolution_note: notes[item.id]?.trim() || (status === 'approved' ? 'Duyệt lại sau khi xem xét khiếu nại.' : 'Giữ nguyên từ chối sau khi xem xét khiếu nại.') }),
+      });
+      setItems((current) => current.filter(({ id }) => id !== item.id));
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setSavingId(null); }
+  };
+  return <section className="admin-target surface moderation-review-queue">
+    <h2>Khiếu nại kiểm duyệt</h2><p>Nội dung bị từ chối chỉ hiển thị trong khu vực quản trị; xem evidence riêng khi cần.</p>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    {busy ? <Loading /> : !items.length ? <Empty title="Chưa có khiếu nại" text="Yêu cầu xem lại sẽ xuất hiện ở đây." /> : items.map((item) => <article className="moderation-appeal-card" key={item.id}>
+      <div className="admin-summary"><span>{item.content_type} · điểm {item.score}/100</span><span>{item.category}</span></div>
+      <p><b>Nội dung:</b> {item.content_snapshot || 'Nội dung media; dùng nút xem evidence riêng.'}</p>
+      {item.has_evidence && <button className="text-btn" onClick={async () => {
+        try {
+          const token = localStorage.getItem('access_token');
+          const response = await fetch(evidenceUrl(item.id), { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+          if (!response.ok) throw new Error('Không thể mở evidence.');
+          const blobUrl = URL.createObjectURL(await response.blob());
+          window.open(blobUrl, '_blank', 'noopener,noreferrer');
+          window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+        } catch (reason) { setError((reason as Error).message); }
+      }}>Mở evidence riêng</button>}
+      <p><b>Lý do AI:</b> {item.rationale}</p><a className="notification-post-link" href={item.policy_url} target="_blank" rel="noreferrer">Nguồn chính sách</a>
+      <p><b>Khiếu nại:</b> {item.appeal_message || '—'}</p>
+      <label className="resolution-note">Ghi chú xử lý<textarea rows={2} maxLength={2000} value={notes[item.id] || ''} onChange={(event) => setNotes((current) => ({ ...current, [item.id]: event.target.value }))} /></label>
+      <div className="report-actions"><button className="secondary-btn" disabled={savingId === item.id} onClick={() => resolve(item, 'upheld')}>Giữ từ chối</button><button className="primary-btn" disabled={savingId === item.id} onClick={() => resolve(item, 'approved')}>Duyệt lại</button></div>
+    </article>)}
+    {!busy && <button className="secondary-btn" onClick={load}>Làm mới</button>}
+  </section>;
 }
 
 export function AdminPage() {
@@ -87,6 +140,7 @@ export function AdminPage() {
         <label>Mã đối tượng<input name="target_id" required pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" placeholder="Dán mã bài viết hoặc tài khoản" title="Mã UUID gồm 36 ký tự" /></label><button className="secondary-btn">Mở công cụ kiểm duyệt</button></form>
       {target && <ModerationActions key={`${target.kind}-${target.id}`} target={target} />}
     </section>
+    <ModerationAppealsQueue />
     <div className="admin-filter"><label>Trạng thái báo cáo<select value={filter} onChange={(event) => setFilter(event.target.value)}><option value="">Tất cả</option><option value="open">Đang chờ</option><option value="reviewing">Đang xem xét</option><option value="resolved">Đã xử lý</option><option value="rejected">Đã bỏ qua</option></select></label></div>
     {error && <ErrorState message={error} retry={() => load(reports.length)} />}
     <div className="report-list">{reports.map((report) => <ReportCard key={report.id} report={report} onUpdate={updateReport} />)}</div>

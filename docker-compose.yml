@@ -21,11 +21,17 @@ services:
     environment:
       THREADS_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-threads}:${POSTGRES_PASSWORD:-threads}@db:5432/${POSTGRES_DB:-threads}
       THREADS_IMAGE_MODEL_PATH: /models/best_model.pth
+      THREADS_MODERATION_API_KEY: ${THREADS_MODERATION_API_KEY:-}
+      THREADS_MODERATION_MODEL: ${THREADS_MODERATION_MODEL:-gemini-2.5-flash}
+      THREADS_MODERATION_THRESHOLD: ${THREADS_MODERATION_THRESHOLD:-50}
+      THREADS_MODERATION_PRIVATE_DIR: /moderation_private
+      THREADS_FFMPEG_PATH: /usr/bin/ffmpeg
       HF_HOME: /root/.cache/huggingface
     command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     volumes:
       - ./backend:/app
       - ./best_model.pth:/models/best_model.pth:ro
+      - moderation_private:/moderation_private
       - huggingface_cache:/root/.cache/huggingface
     ports:
       - "8000:8000"
@@ -48,3 +54,4 @@ services:
 volumes:
   postgres_data:
   huggingface_cache:
+  moderation_private:

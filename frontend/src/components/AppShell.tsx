@@ -1,11 +1,9 @@
-import { Bookmark, Camera, Clapperboard, Heart, Home, LogOut, Music2, PlusSquare, Search, Settings, Shield, UserRound, X } from 'lucide-react';
+import { Bookmark, Camera, Clapperboard, Heart, Home, LogOut, PlusSquare, Search, Settings, Shield, UserRound, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../App';
 import type { Post } from '../types';
 import { Composer } from './Composer';
-import { api } from '../api';
-import { MusicPlayer } from './MusicPlayer';
 
 const nav = [
   ['/', Home, 'Trang chủ'], ['/shorts', Clapperboard, 'Shorts'], ['/search', Search, 'Khám phá'], ['/activity', Heart, 'Thông báo'],
@@ -17,28 +15,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const [createOpen, setCreateOpen] = useState(false);
   const [createKind, setCreateKind] = useState<'post' | 'short'>('post');
-  const [unreadNotifications, setUnreadNotifications] = useState(0);
-  useEffect(() => {
-    let active = true;
-    const refresh = () => api<{ unread_count: number }>('/notifications?limit=1').then((result) => {
-      if (active) setUnreadNotifications(result.unread_count);
-    }).catch(() => undefined);
-    window.addEventListener('kma:notifications-changed', refresh);
-    refresh();
-    const timer = window.setInterval(refresh, 30000);
-    return () => { active = false; window.clearInterval(timer); window.removeEventListener('kma:notifications-changed', refresh); };
-  }, [location.pathname]);
   useEffect(() => {
     if (!createOpen) return;
     const close = (event: KeyboardEvent) => event.key === 'Escape' && setCreateOpen(false);
     window.addEventListener('keydown', close);
     return () => window.removeEventListener('keydown', close);
   }, [createOpen]);
-  useEffect(() => {
-    const openShortComposer = () => { setCreateKind('short'); setCreateOpen(true); };
-    window.addEventListener('kma:create-short', openShortComposer);
-    return () => window.removeEventListener('kma:create-short', openShortComposer);
-  }, []);
 
   const created = (post: Post) => {
     window.dispatchEvent(new CustomEvent('kma:post-created', { detail: post }));
@@ -58,26 +40,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <nav className="sidebar">
         <NavLink to="/" className="brand sidebar-brand"><span className="brand-mark"><Camera /></span><b>KMAgram</b></NavLink>
         <div className="nav-list">
-          {nav.map(([to, Icon, label]) => <NavLink key={to} to={to} end={to === '/'} className="nav-item"><Icon /><span>{label}</span>{to === '/activity' && unreadNotifications > 0 && <b className="nav-badge">{unreadNotifications > 99 ? '99+' : unreadNotifications}</b>}</NavLink>)}
+          {nav.map(([to, Icon, label]) => <NavLink key={to} to={to} end={to === '/'} className="nav-item"><Icon /><span>{label}</span></NavLink>)}
           <button className="nav-item" onClick={() => { setCreateKind('post'); setCreateOpen(true); }}><PlusSquare /><span>Tạo</span></button>
           <NavLink to={`/${user?.username}`} className="nav-item"><UserRound /><span>Trang cá nhân</span></NavLink>
         </div>
         <div className="nav-secondary">
-          <button className="nav-item" onClick={() => window.dispatchEvent(new Event('kma:music-open'))}><Music2 /><span>Nhạc của tôi</span></button>
           <NavLink to="/saved" className="nav-item"><Bookmark /><span>Đã lưu</span></NavLink>
           <NavLink to="/settings" className="nav-item"><Settings /><span>Cài đặt</span></NavLink>
+          <NavLink to="/moderation-appeals" className="nav-item"><Shield /><span>Yêu cầu xem lại</span></NavLink>
           {user?.role === 'admin' && <NavLink to="/admin" className="nav-item"><Shield /><span>Quản trị</span></NavLink>}
           <button className="nav-item logout" onClick={logout}><LogOut /><span>Đăng xuất</span></button>
         </div>
       </nav>
       <main className={`main-column ${feedRoute ? 'feed-route' : ''}`} key={location.pathname}>{children}</main>
-      <MusicPlayer />
       <nav className="bottom-nav">
         <NavLink to="/" end aria-label="Trang chủ"><Home /></NavLink>
         <NavLink to="/shorts" aria-label="Shorts"><Clapperboard /></NavLink>
         <NavLink to="/search" aria-label="Khám phá"><Search /></NavLink>
         <button onClick={() => { setCreateKind('post'); setCreateOpen(true); }} aria-label="Tạo bài viết"><PlusSquare /></button>
-        <NavLink to="/activity" aria-label="Thông báo"><Heart />{unreadNotifications > 0 && <b className="nav-badge mobile-badge">{unreadNotifications > 99 ? '99+' : unreadNotifications}</b>}</NavLink>
+        <NavLink to="/activity" aria-label="Thông báo"><Heart /></NavLink>
         <NavLink to={`/${user?.username}`} aria-label="Trang cá nhân"><UserRound /></NavLink>
       </nav>
       {createOpen && (

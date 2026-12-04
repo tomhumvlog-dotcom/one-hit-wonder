@@ -1,6 +1,6 @@
 import { ImagePlus, LoaderCircle, Send, Sparkles, Video, X } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { useAuth } from '../App';
 import type { Media, Post } from '../types';
 import { Avatar } from './Avatar';
@@ -35,9 +35,21 @@ export function Composer({ onCreated, variant = 'post' }: { onCreated: (post: Po
   const [captionTarget, setCaptionTarget] = useState<Media | null>(null);
   const [error, setError] = useState('');
   const [aiOpen, setAiOpen] = useState(false);
+  const [rejectedCaseId, setRejectedCaseId] = useState<string | null>(null);
+  const [appealMessage, setAppealMessage] = useState('');
+  const [appealBusy, setAppealBusy] = useState(false);
+  const [appealSent, setAppealSent] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const isShort = variant === 'short';
   const maxMedia = isShort ? 1 : MAX_MEDIA;
+  const captureModerationCase = (reason: unknown) => {
+    if (!(reason instanceof ApiError)) return;
+    const detail = reason.payload as { code?: string; case_id?: string } | null;
+    if (detail?.code === 'content_moderation_rejected' && detail.case_id) {
+      setRejectedCaseId(detail.case_id);
+      setAppealSent(false);
+    }
+  };
 
   const upload = async (files?: FileList | null) => {
     if (!files?.length || busy) return;
@@ -63,9 +75,21 @@ export function Composer({ onCreated, variant = 'post' }: { onCreated: (post: Po
         uploaded.push(await api<Media>('/media', { method: 'POST', body }));
       }
       setMedia((current) => [...current, ...uploaded]);
+      setRejectedCaseId(null);
+      setAppealSent(false);
+      setError('');
+      if (uploaded.some((item) => item.moderation_score != null)) {
+        const scored = uploaded.filter((item) => item.moderation_score != null);
+        const score = Math.max(...scored.map((item) => item.moderation_score ?? 0));
+        const mediaName = scored.some((item) => item.mime_type.startsWith('video/')) ? 'Video' : 'Ảnh';
+        setError(`${mediaName} đã qua kiểm tra an toàn (điểm rủi ro ${score}/100). Dấu hiệu do AI tạo được đánh giá riêng, không tự động đồng nghĩa vi phạm.`);
+      } else if (uploaded.some((item) => item.ai_moderation_status === 'review')) {
+        setError('Ảnh có dấu hiệu do AI tạo; đây là cảnh báo riêng, không đồng nghĩa vi phạm chính sách.');
+      }
     } catch (reason) {
       setMedia((current) => [...current, ...uploaded]);
       setError((reason as Error).message);
+      captureModerationCase(reason);
     } finally {
       setBusy(false);
       if (fileRef.current) fileRef.current.value = '';
@@ -90,7 +114,7 @@ export function Composer({ onCreated, variant = 'post' }: { onCreated: (post: Po
     }
     if (!content.trim() && !media.length) return;
     try {
-      setBusy(true); setError('');
+      setBusy(true); setError(''); setRejectedCaseId(null); setAppealSent(false);
       const post = await api<Post>('/posts', {
         method: 'POST',
         body: JSON.stringify({ content, media_ids: media.map(({ id }) => id), is_short: isShort }),
@@ -98,8 +122,24 @@ export function Composer({ onCreated, variant = 'post' }: { onCreated: (post: Po
       setContent(''); setMedia([]); onCreated(post);
     } catch (reason) {
       setError((reason as Error).message);
+      captureModerationCase(reason);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const submitAppeal = async () => {
+    if (!rejectedCaseId || appealBusy || appealMessage.trim().length < 10) return;
+    setAppealBusy(true);
+    try {
+      await api(`/moderation/cases/${rejectedCaseId}/appeal`, {
+        method: 'POST', body: JSON.stringify({ message: appealMessage.trim() }),
+      });
+      setAppealSent(true);
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setAppealBusy(false);
     }
   };
 
@@ -117,7 +157,6 @@ export function Composer({ onCreated, variant = 'post' }: { onCreated: (post: Po
                 {item.mime_type.startsWith('video/')
                   ? <video src={item.url} controls />
                   : <img src={item.url} alt="Ảnh chuẩn bị đăng" />}
-                {item.is_ai_generated && <span className="ai-image-label"><Sparkles size={14} /> Ảnh do AI tạo</span>}
                 <button className="media-remove" onClick={() => removeMedia(item)} aria-label="Xóa tệp"><X /></button>
                 {user.ai_assistant_enabled && item.mime_type.startsWith('image/') && (
                   <button className="media-caption" onClick={() => { setCaptionTarget(item); setAiOpen(false); }} aria-label="Trò chuyện với AI để tạo caption">
@@ -130,6 +169,12 @@ export function Composer({ onCreated, variant = 'post' }: { onCreated: (post: Po
           </div>
         )}
         {error && <p className="form-error" role="alert" aria-live="assertive">{error}</p>}
+        {rejectedCaseId && !appealSent && <div className="moderation-appeal-form">
+          <label htmlFor="moderation-appeal-message">Yêu cầu xem lại (tối thiểu 10 ký tự)</label>
+          <textarea id="moderation-appeal-message" value={appealMessage} maxLength={2000} rows={3} onChange={(event) => setAppealMessage(event.target.value)} placeholder="Giải thích vì sao bạn cho rằng quyết định này chưa phù hợp." />
+          <button type="button" className="secondary-btn" disabled={appealBusy || appealMessage.trim().length < 10} onClick={submitAppeal}>{appealBusy ? 'Đang gửi...' : 'Gửi yêu cầu xem lại'}</button>
+        </div>}
+        {appealSent && <p className="form-success" role="status">Đã gửi yêu cầu xem lại cho quản trị viên.</p>}
         {captionTarget && <AICaptionAssistant
           key={captionTarget.id}
           media={captionTarget}
