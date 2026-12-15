@@ -4,11 +4,15 @@ export type User = {
   is_verified: boolean; followers_count: number; following_count: number; posts_count: number;
   replies_count: number; reposts_count: number;
   is_following: boolean; created_at: string; ai_assistant_enabled?: boolean;
-  is_private?: boolean;
-  has_google_api_key?: boolean;
+  has_google_api_key?: boolean; display_name_completed: boolean; phone_number?: string | null;
 };
 
-export type Media = { id: string; url: string; mime_type: string; size_bytes: number; is_ai_generated?: boolean | null; created_at: string };
+export type Media = {
+  id: string; url: string; mime_type: string; size_bytes: number; created_at: string;
+  is_ai_generated?: boolean | null;
+  moderation_status?: 'clear' | 'review' | 'unavailable' | null;
+  moderation_category?: string | null; moderation_reason?: string | null;
+};
 export type Post = {
   id: string; content: string; author: User; media: Media[]; created_at: string; updated_at: string;
   is_short: boolean;
@@ -22,7 +26,7 @@ export type Reply = {
 export type ProfileReply = Reply & { post: Post };
 export type Page<T> = { items: T[]; total: number; offset: number; limit: number };
 export type Notification = {
-  id: string; actor: User | null; target_user?: User | null; type: string; message: string; post_id?: string | null;
+  id: string; actor: User | null; type: string; message: string; post_id?: string;
   is_read: boolean; created_at: string;
 };
 export type AISource = { title: string; url: string };

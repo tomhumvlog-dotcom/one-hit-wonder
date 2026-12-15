@@ -14,6 +14,7 @@ import { UserListDialog } from './UserListDialog';
 import { ReportDialog } from './ReportDialog';
 import { ModerationActions } from './ModerationActions';
 import { MediaDetailsDialog } from './MediaDetailsDialog';
+import { AIImageBadge } from './AIImageBadge';
 
 export function PostCard({ initial, onDelete, onUpdate }: { initial: Post; onDelete?: (id: string) => void; onUpdate?: (post: Post) => void }) {
   const [post, setPost] = useState(initial);
@@ -101,9 +102,9 @@ export function PostCard({ initial, onDelete, onUpdate }: { initial: Post; onDel
         {post.media.map((media) => media.mime_type.startsWith('video/') ? (
           <video key={media.id} className="post-media" controls src={media.url} />
         ) : (
-          <div key={media.id} className="post-image-frame">
+          <div className="post-media-item" key={media.id}>
             <img className="post-media" src={media.url} alt={`Bài viết của ${post.author.display_name}`} loading="lazy" />
-            {media.is_ai_generated && <span className="ai-image-label"><Sparkles size={14} /> Ảnh do AI tạo</span>}
+            {media.is_ai_generated === true && <AIImageBadge result compact />}
           </div>
         ))}
         </div>}

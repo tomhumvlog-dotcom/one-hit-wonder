@@ -37,7 +37,10 @@ async function request<T>(path: string, options: Options, canRefresh: boolean): 
     const body = await response.json().catch(() => ({}));
     const detail = Array.isArray(body.detail)
       ? body.detail.map((item: { msg?: string }) => item.msg || '').filter(Boolean).join('; ')
-      : typeof body.detail === 'string' ? body.detail : '';
+      : typeof body.detail === 'string' ? body.detail
+      : body.detail && typeof body.detail === 'object'
+        ? [body.detail.message, body.detail.reason].filter(Boolean).join(' ')
+        : '';
     throw new Error(detail || 'Có lỗi xảy ra. Vui lòng thử lại.');
   }
   if (response.status === 204) return undefined as T;
