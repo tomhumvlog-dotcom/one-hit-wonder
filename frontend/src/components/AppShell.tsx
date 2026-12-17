@@ -1,4 +1,4 @@
-import { Bookmark, Camera, Clapperboard, Heart, Home, LogOut, Music2, PlusSquare, Search, Settings, Shield, UserRound, X } from 'lucide-react';
+import { Bookmark, Camera, Clapperboard, Heart, Home, LogOut, PlusSquare, Search, Settings, Shield, UserRound, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../App';
@@ -63,7 +63,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <NavLink to={`/${user?.username}`} className="nav-item"><UserRound /><span>Trang cá nhân</span></NavLink>
         </div>
         <div className="nav-secondary">
-          <button className="nav-item" onClick={() => window.dispatchEvent(new Event('kma:music-open'))}><Music2 /><span>Nhạc của tôi</span></button>
           <NavLink to="/saved" className="nav-item"><Bookmark /><span>Đã lưu</span></NavLink>
           <NavLink to="/settings" className="nav-item"><Settings /><span>Cài đặt</span></NavLink>
           {user?.role === 'admin' && <NavLink to="/admin" className="nav-item"><Shield /><span>Quản trị</span></NavLink>}

@@ -42,6 +42,11 @@ export function FeedPage({ mode }: { mode: 'home' | 'following' | 'saved' | 'all
         <div className="feed-tabs"><Link className={mode === 'home' ? 'active' : ''} to="/">Dành cho bạn</Link><Link className={mode === 'following' ? 'active' : ''} to="/following">Đang theo dõi</Link><Link className={mode === 'all' ? 'active' : ''} to="/posts">Tất cả bài viết</Link></div>
         {mode === 'saved' && <><p className="eyebrow">THƯ VIỆN CỦA BẠN</p><h1>Đã lưu</h1></>}
       </div>
+      {mode === 'home' && <section className="sky-note" aria-label="Lời chào KMAgram">
+        <div className="sky-note-copy"><span className="sky-note-kicker">KMAgram · góc nhỏ của chúng mình</span><h1>Một ngày đẹp trời<br /><em>để kể chuyện.</em></h1><p>Chia sẻ điều bạn đang nghĩ, và ghé thăm những góc nhìn mới.</p></div>
+        <span className="sky-note-stamp" aria-hidden="true">HÔM NAY<br /><b>☼</b></span>
+        <span className="skyline" aria-hidden="true" />
+      </section>}
       {mode === 'home' && suggested.length > 0 && <div className="people-strip" aria-label="Khám phá tài khoản">{suggested.map((person) => <Link to={`/${person.username}`} key={person.id}><span className="story-ring"><Avatar user={person} size={62} /></span><small>{person.username}</small></Link>)}</div>}
       {loading ? <Loading /> : posts.length ? <div className="post-list">{posts.map((post) => <PostCard key={post.id} initial={post} onUpdate={(updated) => setPosts((current) => current.map((item) => item.id === updated.id ? updated : item))} onDelete={(id) => { setPosts((old) => old.filter((p) => p.id !== id)); setTotal((current) => Math.max(0, current - 1)); }} />)}</div> : !error && <Empty title={mode === 'saved' ? 'Chưa có bài viết đã lưu' : 'Bảng tin đang yên tĩnh'} text={mode === 'saved' ? 'Nhấn biểu tượng lưu trên một bài viết để xem lại tại đây.' : 'Theo dõi thêm người hoặc chia sẻ bài viết đầu tiên.'} />}
       {error && <ErrorState message={error} retry={posts.length ? loadMore : load} />}

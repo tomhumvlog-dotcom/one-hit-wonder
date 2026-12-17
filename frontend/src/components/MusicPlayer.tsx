@@ -47,11 +47,6 @@ export function MusicPlayer() {
   const current = tracks[currentIndex];
 
   useEffect(() => { loadTracks().then(setTracks).catch(() => setError('Không thể đọc danh sách nhạc trên thiết bị.')); }, []);
-  useEffect(() => {
-    const open = () => setExpanded(true);
-    window.addEventListener('kma:music-open', open);
-    return () => window.removeEventListener('kma:music-open', open);
-  }, []);
   useEffect(() => { if (audioRef.current) audioRef.current.volume = volume; localStorage.setItem('music-volume', String(volume)); }, [volume]);
   useEffect(() => () => { if (sourceRef.current) URL.revokeObjectURL(sourceRef.current); }, []);
 
@@ -107,8 +102,8 @@ export function MusicPlayer() {
     <audio ref={audioRef} onEnded={() => tracks.length > 1 ? stepTrack(1) : setPlaying(false)} onError={() => { if (current) setError('Không phát được file âm thanh này.'); }} />
     <section className={`music-dock ${expanded ? 'expanded' : ''}`} aria-label="Trình phát nhạc">
       <div className="music-main">
-        <button className="music-library-toggle" onClick={() => setExpanded((value) => !value)} aria-label={expanded ? 'Thu gọn trình phát' : 'Mở danh sách nhạc'}><Music2 /></button>
-        <button className="music-current" onClick={() => setExpanded((value) => !value)} title={current?.name || 'Nhạc của tôi'}><b>{current?.name || 'Nhạc của tôi'}</b><small>{current ? 'Tệp trên thiết bị' : `${tracks.length} bài trong danh sách`}</small></button>
+        <button className="music-library-toggle" onClick={() => setExpanded((value) => !value)} aria-label={expanded ? 'Thu gọn thanh nhạc của tôi' : 'Mở thanh nhạc của tôi'} title={expanded ? 'Thu gọn thanh nhạc của tôi' : 'Thanh nhạc của tôi'}><Music2 /></button>
+        <button className="music-current" onClick={() => setExpanded((value) => !value)} title={current?.name || 'Thanh nhạc của tôi'}><b>{current?.name || 'Thanh nhạc của tôi'}</b><small>{current ? 'Tệp trên thiết bị' : `${tracks.length} bài trong danh sách`}</small></button>
         <button className="music-control" onClick={() => stepTrack(-1)} disabled={!tracks.length} aria-label="Bài trước"><SkipBack /></button>
         <button className="music-play" onClick={togglePlayback} aria-label={playing ? 'Tạm dừng' : 'Phát'}>{playing ? <Pause /> : <Play />}</button>
         <button className="music-control" onClick={() => stepTrack(1)} disabled={!tracks.length} aria-label="Bài tiếp theo"><SkipForward /></button>

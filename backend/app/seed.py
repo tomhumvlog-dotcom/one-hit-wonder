@@ -11,12 +11,13 @@ from app.database import SessionLocal
 from app.models import Follow, Like, Media, Post, Reply, Repost, User, UserRole
 from app.security import hash_password
 
-DEMO_PASSWORD = "Password123!"
+DEMO_PASSWORD = "123456"
 SEED_DATA_PATH = Path(__file__).with_name("seed_data") / "threads_seed.json"
 SEED_MEDIA_PATH = SEED_DATA_PATH.parent / "media"
 SEED_NAMESPACE = uuid.UUID("41d6e52e-012a-4875-b77a-28df01a37d3f")
 LEGACY_SEED_EMAILS = {
     "admin.demo@kma.edu.vn",
+    "threads.seed@kma.edu.vn",
     "an.nguyen.demo@kma.edu.vn",
     "linh.tran.demo@kma.edu.vn",
     "minh.le.demo@kma.edu.vn",
@@ -29,6 +30,7 @@ LEGACY_SEED_EMAILS = {
 }
 LEGACY_SEED_USERNAMES = {
     "admin",
+    "threads",
     "an.nguyen",
     "linh.tran",
     "minh.le",
@@ -109,9 +111,10 @@ def _upsert_user(db, profile: dict, password_hash: str) -> tuple[User, bool]:
         )
         db.add(user)
     user.display_name = profile["display_name"]
+    user.password_hash = password_hash
     user.bio = profile.get("bio")
     user.website = profile.get("profile_url")
-    user.role = UserRole.ADMIN if username == "threads" else UserRole.USER
+    user.role = UserRole.ADMIN if username == "admin" else UserRole.USER
     user.is_verified = True
     avatar_file = profile.get("avatar_file")
     user.avatar_url = _media_url(avatar_file) if avatar_file else None
@@ -220,7 +223,7 @@ def run():
         print(
             f"Seed complete: removed {removed_legacy_users} legacy users; "
             f"added {created_users} users and {created_posts} posts from the Threads snapshot. "
-            f"Demo login: threads / {DEMO_PASSWORD}"
+            f"Demo login: admin / {DEMO_PASSWORD}"
         )
 
 

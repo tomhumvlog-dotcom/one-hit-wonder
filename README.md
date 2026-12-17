@@ -36,8 +36,8 @@ kèm ảnh được lưu cục bộ, trả lời và đăng lại mẫu):
 docker compose exec api python -m app.seed
 ```
 
-Tất cả tài khoản seed dùng mật khẩu `Password123!`; tài khoản quản trị là
-`threads / Password123!`. Lệnh seed chạy lặp lại an toàn và tự dọn bộ tài khoản/bài demo cũ.
+Tất cả tài khoản seed dùng mật khẩu `123456`; tài khoản quản trị là
+`admin / 123456`. Lệnh seed chạy lặp lại an toàn và tự dọn bộ tài khoản/bài demo cũ.
 
 Snapshot nằm tại `backend/app/seed_data/threads_seed.json`. Để crawl lại 4 bài mới nhất của
 10 hồ sơ đã cấu hình và tải media về snapshot:

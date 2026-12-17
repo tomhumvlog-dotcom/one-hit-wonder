@@ -76,7 +76,7 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
           <p className="auth-switch"><button disabled={busy} onClick={() => changeMode('login')}>Quay lại đăng nhập</button></p>
         </> : <>
           <p className="auth-switch">{register ? 'Đã có tài khoản?' : 'Chưa có tài khoản?'} <button disabled={busy} onClick={() => changeMode(register ? 'login' : 'register')}>{register ? 'Đăng nhập' : 'Đăng ký ngay'}</button></p>
-          <p className="demo-note">Demo: <b>an.nguyen</b> / <b>Password123!</b></p>
+          <p className="demo-note">Demo quản trị: <b>admin</b> / <b>123456</b></p>
         </>}
       </div></section>
     </main>
