@@ -1,4 +1,4 @@
-import { Bookmark, Camera, Clapperboard, Heart, Home, LogOut, Music2, PlusSquare, Search, Settings, Shield, UserRound, X } from 'lucide-react';
+import { Bookmark, Camera, Clapperboard, Gamepad2, Heart, Home, LogOut, MessageCircle, PlusSquare, Search, Settings, Shield, UserRound, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../App';
@@ -6,9 +6,10 @@ import type { Post } from '../types';
 import { Composer } from './Composer';
 import { api } from '../api';
 import { MusicPlayer } from './MusicPlayer';
+import { LocalChatbot } from './LocalChatbot';
 
 const nav = [
-  ['/', Home, 'Trang chủ'], ['/shorts', Clapperboard, 'Shorts'], ['/search', Search, 'Khám phá'], ['/activity', Heart, 'Thông báo'],
+  ['/', Home, 'Trang chủ'], ['/shorts', Clapperboard, 'Shorts'], ['/search', Search, 'Khám phá'], ['/activity', Heart, 'Thông báo'], ['/messages', MessageCircle, 'Tin nhắn'], ['/games', Gamepad2, 'Trò chơi offline'],
 ] as const;
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -63,7 +64,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <NavLink to={`/${user?.username}`} className="nav-item"><UserRound /><span>Trang cá nhân</span></NavLink>
         </div>
         <div className="nav-secondary">
-          <button className="nav-item" onClick={() => window.dispatchEvent(new Event('kma:music-open'))}><Music2 /><span>Nhạc của tôi</span></button>
           <NavLink to="/saved" className="nav-item"><Bookmark /><span>Đã lưu</span></NavLink>
           <NavLink to="/settings" className="nav-item"><Settings /><span>Cài đặt</span></NavLink>
           {user?.role === 'admin' && <NavLink to="/admin" className="nav-item"><Shield /><span>Quản trị</span></NavLink>}
@@ -72,12 +72,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </nav>
       <main className={`main-column ${feedRoute ? 'feed-route' : ''}`} key={location.pathname}>{children}</main>
       <MusicPlayer />
+      <LocalChatbot />
       <nav className="bottom-nav">
         <NavLink to="/" end aria-label="Trang chủ"><Home /></NavLink>
         <NavLink to="/shorts" aria-label="Shorts"><Clapperboard /></NavLink>
         <NavLink to="/search" aria-label="Khám phá"><Search /></NavLink>
         <button onClick={() => { setCreateKind('post'); setCreateOpen(true); }} aria-label="Tạo bài viết"><PlusSquare /></button>
         <NavLink to="/activity" aria-label="Thông báo"><Heart />{unreadNotifications > 0 && <b className="nav-badge mobile-badge">{unreadNotifications > 99 ? '99+' : unreadNotifications}</b>}</NavLink>
+        <NavLink to="/messages" aria-label="Tin nhắn"><MessageCircle /></NavLink>
+        <NavLink to="/games" aria-label="Trò chơi offline"><Gamepad2 /></NavLink>
         <NavLink to={`/${user?.username}`} aria-label="Trang cá nhân"><UserRound /></NavLink>
       </nav>
       {createOpen && (

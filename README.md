@@ -36,8 +36,8 @@ kèm ảnh được lưu cục bộ, trả lời và đăng lại mẫu):
 docker compose exec api python -m app.seed
 ```
 
-Tất cả tài khoản seed dùng mật khẩu `Password123!`; tài khoản quản trị là
-`threads / Password123!`. Lệnh seed chạy lặp lại an toàn và tự dọn bộ tài khoản/bài demo cũ.
+Tất cả tài khoản seed dùng mật khẩu `123456`; tài khoản quản trị là
+`admin / 123456`. Lệnh seed chạy lặp lại an toàn và tự dọn bộ tài khoản/bài demo cũ.
 
 Snapshot nằm tại `backend/app/seed_data/threads_seed.json`. Để crawl lại 4 bài mới nhất của
 10 hồ sơ đã cấu hình và tải media về snapshot:
@@ -75,6 +75,54 @@ cd frontend
 npm install
 npm run dev
 ```
+
+## Vice Social City (3D sandbox)
+
+Game 3D chạy bằng Three.js, không tải model/texture/audio bên ngoài. Vào game trong app tại
+`/vice-city`; chạy độc lập bằng `cd frontend; npm run dev` rồi mở `/vice-game.html`.
+Trong Docker, mở `http://localhost:5173/vice-game.html` sau khi `docker compose up --build`.
+Điểm được lưu vào PostgreSQL qua `POST /api/v1/games/score`; bảng xếp hạng có tại
+`GET /api/v1/games/leaderboard`.
+
+Các module trong `frontend/src/game/`:
+
+```text
+Engine.ts          Three.js render loop, input, camera, mission flow and dispose()
+WorldBuilder.ts    Procedural Vice District, roads, buildings, beach and social billboard
+Player.ts          Third-person character and movement
+VehicleSystem.ts   Arcade cars, driving, traffic, police and skid marks
+AISystem.ts        Wandering pedestrians and flee reactions
+WantedSystem.ts    Wanted stars, police dispatch and bribes
+AudioSynth.ts      Web Audio radio and synthesized effects
+SocialBridge.ts    Feed injection, score events and photo sharing callbacks
+HUD.ts             Retro HUD, minimap, in-game phone and contract selector
+ViceCityPage.tsx   React mount with feed, leaderboard and post-sharing integration
+vice-game.html     Standalone Vite wrapper
+```
+
+In React, mount `ViceCityEngine` into a `div` from an effect and always call `engine.dispose()`
+in its cleanup. `ViceCityPage` already does this and exposes `window.ViceSocialCity` with
+`injectSocialFeedData(posts)`, `onScoreUpdate(callback)` and `onShareMoment(callback)` hooks.
+The essential mount/cleanup pattern for another React host is:
+
+```tsx
+const host = useRef<HTMLDivElement>(null);
+useEffect(() => {
+  if (!host.current) return;
+  const game = new ViceCityEngine(host.current, {
+    onScoreUpdate: (stats) => saveScore(stats),
+    onShareMoment: (image, caption) => createFeedPost(image, caption),
+  });
+  return () => game.dispose();
+}, []);
+return <div ref={host} className="vice-game-host" />;
+```
+
+The parent can also dispatch `new CustomEvent('vice:feed', { detail: posts })` on the game host.
+Press **Enter the City** once to unlock generated audio. Use **WASD**, **Shift**, **Space**,
+**F**, **1–3**, **mouse click/drag**, **Tab**, and **P** for movement, vehicles, weapons,
+camera, phone and shareable photo mode. Run `alembic upgrade head` to create the leaderboard
+table; Compose applies migrations when the API container starts.
 
 Khi chạy frontend ngoài Docker, chỉnh `VITE_API_URL` trong `.env` nếu API không ở
 `http://localhost:8000/api/v1`.

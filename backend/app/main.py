@@ -7,7 +7,7 @@ from sqlalchemy import text
 
 from app.config import settings
 from app.database import engine
-from app.routers import ai, auth, feed, media, moderation, notifications, posts, search, social, users
+from app.routers import ai, auth, feed, media, messages, moderation, notifications, posts, search, social, users, vice_game
 from app.schemas import Health
 
 app = FastAPI(
@@ -37,6 +37,8 @@ for router in (
     users.router,
     posts.router,
     social.router,
+    messages.router,
+    vice_game.router,
     feed.router,
     media.router,
     notifications.router,

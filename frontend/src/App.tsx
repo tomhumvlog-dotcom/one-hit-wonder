@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useState } from 'react';
 import { Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { api, clearSession } from './api';
 import type { User } from './types';
@@ -12,6 +12,9 @@ import { SettingsPage } from './pages/SettingsPage';
 import { AdminPage } from './pages/AdminPage';
 import { ShortsPage } from './pages/ShortsPage';
 import { PostPage } from './pages/PostPage';
+import { MessagesPage } from './pages/MessagesPage';
+import { GamesPage } from './pages/GamesPage';
+const ViceCityPage = lazy(() => import('./game/ViceCityPage').then((module) => ({ default: module.ViceCityPage })));
 
 type AuthValue = { user: User | null; setUser: (user: User | null) => void; logout: () => Promise<void> };
 const AuthContext = createContext<AuthValue | null>(null);
@@ -69,6 +72,9 @@ export default function App() {
           <Route path="/shorts" element={<ShortsPage />} />
           <Route path="/search" element={<SearchPage />} />
           <Route path="/activity" element={<ActivityPage />} />
+          <Route path="/messages" element={<MessagesPage />} />
+          <Route path="/games" element={<GamesPage />} />
+          <Route path="/vice-city" element={<Suspense fallback={<div className="page-header"><h1>Loading Vice Social City…</h1></div>}><ViceCityPage /></Suspense>} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/admin" element={<AdminPage />} />
           <Route path="/:username" element={<ProfilePage />} />

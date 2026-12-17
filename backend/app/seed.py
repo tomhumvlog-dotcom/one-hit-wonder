@@ -11,7 +11,7 @@ from app.database import SessionLocal
 from app.models import Follow, Like, Media, Post, Reply, Repost, User, UserRole
 from app.security import hash_password
 
-DEMO_PASSWORD = "Password123!"
+DEMO_PASSWORD = "123456"
 SEED_DATA_PATH = Path(__file__).with_name("seed_data") / "threads_seed.json"
 SEED_MEDIA_PATH = SEED_DATA_PATH.parent / "media"
 SEED_NAMESPACE = uuid.UUID("41d6e52e-012a-4875-b77a-28df01a37d3f")
@@ -29,6 +29,7 @@ LEGACY_SEED_EMAILS = {
 }
 LEGACY_SEED_USERNAMES = {
     "admin",
+    "threads",
     "an.nguyen",
     "linh.tran",
     "minh.le",
@@ -50,9 +51,9 @@ def _load_snapshot() -> dict:
     profiles = data.get("profiles", [])
     posts_per_user = data.get("posts_per_user")
     if len(profiles) != 10 or posts_per_user != 4:
-        raise ValueError("Threads seed snapshot must contain 10 profiles and 4 posts per profile")
+        raise ValueError("Posts seed snapshot must contain 10 profiles and 4 posts per profile")
     if any(len(profile.get("posts", [])) != posts_per_user for profile in profiles):
-        raise ValueError("Every Threads seed profile must contain exactly 4 posts")
+        raise ValueError("Every posts seed profile must contain exactly 4 posts")
     return data
 
 
@@ -86,7 +87,11 @@ def _remove_legacy_seed_users(db) -> int:
     legacy_users = [
         user
         for user in candidates
-        if user.email in LEGACY_SEED_EMAILS or user.email.endswith("@threads.local")
+        if (
+            user.email in LEGACY_SEED_EMAILS
+            or user.email.endswith("@posts.local")
+            or (user.username == "threads" and user.email == "threads.seed@kma.edu.vn")
+        )
     ]
     for user in legacy_users:
         db.delete(user)
@@ -111,7 +116,7 @@ def _upsert_user(db, profile: dict, password_hash: str) -> tuple[User, bool]:
     user.display_name = profile["display_name"]
     user.bio = profile.get("bio")
     user.website = profile.get("profile_url")
-    user.role = UserRole.ADMIN if username == "threads" else UserRole.USER
+    user.role = UserRole.ADMIN if username == "admin" else UserRole.USER
     user.is_verified = True
     avatar_file = profile.get("avatar_file")
     user.avatar_url = _media_url(avatar_file) if avatar_file else None
@@ -207,7 +212,12 @@ def run():
         created_users = 0
         created_posts = 0
 
-        for profile in snapshot["profiles"]:
+        for source_profile in snapshot["profiles"]:
+            # The checked-in snapshot uses @threads as its demo profile; expose it
+            # as the requested admin login while keeping the snapshot unchanged.
+            profile = dict(source_profile)
+            if profile["username"] == "threads":
+                profile["username"] = "admin"
             user, was_created = _upsert_user(db, profile, password_hash)
             posts, post_count = _upsert_posts(db, user, profile)
             users.append(user)
@@ -219,8 +229,8 @@ def run():
         db.commit()
         print(
             f"Seed complete: removed {removed_legacy_users} legacy users; "
-            f"added {created_users} users and {created_posts} posts from the Threads snapshot. "
-            f"Demo login: threads / {DEMO_PASSWORD}"
+            f"added {created_users} users and {created_posts} posts from the Posts snapshot. "
+            f"Demo login: admin / {DEMO_PASSWORD}"
         )
 
 
