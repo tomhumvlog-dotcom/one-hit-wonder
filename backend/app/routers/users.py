@@ -23,7 +23,7 @@ def create_account(data: UserCreate, db: Session = Depends(get_db)):
     user = User(
         username=username,
         email=email,
-        display_name=data.display_name.strip(),
+        display_name=(data.display_name or data.username).strip(),
         password_hash=hash_password(data.password),
     )
     db.add(user)

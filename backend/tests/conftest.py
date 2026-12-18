@@ -5,6 +5,7 @@ from pathlib import Path
 os.environ["THREADS_DATABASE_URL"] = "sqlite+pysqlite:///:memory:"
 os.environ["THREADS_JWT_SECRET"] = "test-secret"
 os.environ["THREADS_DEBUG"] = "true"
+os.environ["THREADS_MODERATION_ENABLED"] = "false"
 
 import pytest
 from fastapi.testclient import TestClient

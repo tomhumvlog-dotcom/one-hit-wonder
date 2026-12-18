@@ -7,6 +7,7 @@ from app import seed
 from app.ai_assistant import AssistantResult, AssistantSource
 from app.api_key_crypto import decrypt_api_key
 from app.image_authenticity import ImageAuthenticityResult, ImageAuthenticityUnavailableError
+from app.image_safety import ImageSafetyUnavailableError
 from app.models import Media, Post, Reply, Repost, User, UserRole
 from app.routers import ai as ai_router
 from app.routers import media as media_router
@@ -30,6 +31,17 @@ def test_register_login_and_profile(client, registered):
     )
     assert refreshed.status_code == 200
     assert refreshed.json()["refresh_token"] != login.json()["refresh_token"]
+
+    minimal_register = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "minimal@example.com",
+            "username": "minimal.user",
+            "password": "Password123!",
+        },
+    )
+    assert minimal_register.status_code == 201, minimal_register.text
+    assert minimal_register.json()["user"]["display_name"] == "minimal.user"
 
 
 def test_password_reset_revokes_old_password(client, registered):
@@ -223,10 +235,14 @@ def test_image_upload_continues_unlabeled_when_model_is_unavailable(
     _, headers = registered
     monkeypatch.setattr(media_router.settings, "upload_dir", str(test_upload_dir))
 
-    def unavailable(_):
+    def auth_unavailable(_):
         raise ImageAuthenticityUnavailableError("offline")
 
-    monkeypatch.setattr(media_router, "classify_image", unavailable)
+    def safety_unavailable(_):
+        raise ImageSafetyUnavailableError("offline")
+
+    monkeypatch.setattr(media_router, "classify_image", auth_unavailable)
+    monkeypatch.setattr(media_router, "classify_image_safety", safety_unavailable)
     response = client.post(
         "/api/v1/media",
         headers=headers,
@@ -234,6 +250,7 @@ def test_image_upload_continues_unlabeled_when_model_is_unavailable(
     )
     assert response.status_code == 201, response.text
     assert response.json()["is_ai_generated"] is None
+    assert response.json()["safety_label"] is None
     assert len(list(test_upload_dir.iterdir())) == 1
 
 

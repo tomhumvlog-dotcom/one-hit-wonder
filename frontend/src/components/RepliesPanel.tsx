@@ -1,10 +1,11 @@
 import { formatDistanceToNowStrict } from 'date-fns';
 import { vi } from 'date-fns/locale';
-import { Check, LoaderCircle, Pencil, Send, Trash2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Check, LoaderCircle, Pencil, Send, ShieldAlert, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../App';
+import { formatPolicyLabel } from '../moderationLabels';
 import type { Page, Reply } from '../types';
 import { Avatar } from './Avatar';
 
@@ -23,6 +24,29 @@ export function RepliesPanel({ postId, authorUsername, onCountChange }: Props) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const refreshTimers = useRef<number[]>([]);
+
+  const reloadReplies = useCallback(async (syncCount = false) => {
+    try {
+      const data = await api<Page<Reply>>(`/posts/${postId}/replies?limit=100`);
+      setReplies((current) => {
+        if (syncCount && data.items.length !== current.length) {
+          onCountChange(data.items.length - current.length);
+        }
+        return data.items;
+      });
+    } catch {
+      // Ignore background refresh errors so existing view stays stable.
+    }
+  }, [postId, onCountChange]);
+
+  const scheduleModerationRefresh = useCallback(() => {
+    refreshTimers.current.forEach((id) => window.clearTimeout(id));
+    refreshTimers.current = [
+      window.setTimeout(() => { reloadReplies(true); }, 2500),
+      window.setTimeout(() => { reloadReplies(true); }, 6500),
+    ];
+  }, [reloadReplies]);
 
   useEffect(() => {
     let active = true;
@@ -30,7 +54,10 @@ export function RepliesPanel({ postId, authorUsername, onCountChange }: Props) {
       .then((data) => active && setReplies(data.items))
       .catch((reason) => active && setError((reason as Error).message))
       .finally(() => active && setLoading(false));
-    return () => { active = false; };
+    return () => {
+      active = false;
+      refreshTimers.current.forEach((id) => window.clearTimeout(id));
+    };
   }, [postId]);
 
   const createReply = async () => {
@@ -42,6 +69,7 @@ export function RepliesPanel({ postId, authorUsername, onCountChange }: Props) {
       });
       setReplies((current) => [...current, created]);
       setContent(''); onCountChange(1);
+      if (created.moderation_status === 'pending') scheduleModerationRefresh();
     } catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   };
@@ -55,6 +83,7 @@ export function RepliesPanel({ postId, authorUsername, onCountChange }: Props) {
       });
       setReplies((current) => current.map((reply) => reply.id === replyId ? updated : reply));
       setEditingId(null); setEditingContent('');
+      if (updated.moderation_status === 'pending') scheduleModerationRefresh();
     } catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   };
@@ -124,7 +153,23 @@ export function RepliesPanel({ postId, authorUsername, onCountChange }: Props) {
                       <button onClick={() => saveReply(reply.id)} disabled={busy || !editingContent.trim()} aria-label="Lưu"><Check /></button>
                       <button onClick={() => setEditingId(null)} aria-label="Hủy"><X /></button>
                     </div>
-                  ) : <p>{reply.content}</p>}
+                  ) : (
+                    <>
+                      <p>{reply.content}</p>
+                      {(reply.moderation_status === 'review' || reply.moderation_status === 'label') && (
+                        <div className="post-moderation-banner reply-moderation-banner">
+                          <ShieldAlert size={14} />
+                          <div>
+                            <b>{reply.moderation_status === 'review' ? 'Bình luận đang chờ xem xét' : 'Lưu ý nội dung'}</b>
+                            {(reply.moderation_policies?.length ?? 0) > 0 && (
+                              <span> · {reply.moderation_policies!.map(formatPolicyLabel).join(', ')}</span>
+                            )}
+                            {reply.moderation_reason && <p>{reply.moderation_reason}</p>}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
               </article>
             );

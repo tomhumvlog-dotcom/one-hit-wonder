@@ -89,7 +89,7 @@ def user_replies(
         offset, limit = page
         return ProfileReplyList(items=[], total=0, offset=offset, limit=limit)
     offset, limit = page
-    visible_reply = (Reply.author_id == target.id, ~Post.is_blocked)
+    visible_reply = (Reply.author_id == target.id, ~Reply.is_blocked, ~Post.is_blocked)
     total = db.scalar(
         select(func.count()).select_from(Reply).join(Post).where(*visible_reply)
     ) or 0

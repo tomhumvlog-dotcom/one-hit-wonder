@@ -1,12 +1,19 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.config import settings
+from app.content_moderation import (
+    fast_prefilter,
+    run_post_moderation,
+    run_reply_moderation,
+    session_factory_from_db,
+)
 from app.database import get_db
 from app.deps import get_current_user, get_optional_user, pagination
-from app.models import Follow, Media, NotificationType, Post, Reply, User
+from app.models import Follow, Media, ModerationAction, NotificationType, Post, Reply, User
 from app.schemas import Message, PostCreate, PostList, PostOut, PostUpdate, ReplyCreate, ReplyList, ReplyOut
 from app.services import get_post_or_404, notify, post_out, post_query
 
@@ -14,7 +21,12 @@ router = APIRouter(prefix="/posts", tags=["Post / Thread"])
 
 
 @router.post("", response_model=PostOut, status_code=status.HTTP_201_CREATED)
-def create_post(data: PostCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def create_post(
+    data: PostCreate,
+    background_tasks: BackgroundTasks,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     media = []
     if data.media_ids:
         if len(data.media_ids) != len(set(data.media_ids)):
@@ -30,6 +42,13 @@ def create_post(data: PostCreate, user: User = Depends(get_current_user), db: Se
         media = [media_by_id[media_id] for media_id in data.media_ids]
     if data.is_short and not media[0].mime_type.startswith("video/"):
         raise HTTPException(status_code=400, detail="A short post must contain a video")
+    if settings.moderation_enabled:
+        blocked = fast_prefilter(data.content, media)
+        if blocked:
+            raise HTTPException(
+                status_code=422,
+                detail={"message": blocked.reason, "policies": blocked.violated_policies},
+            )
     post = Post(author_id=user.id, content=data.content.strip(), is_short=data.is_short)
     db.add(post)
     db.flush()
@@ -40,6 +59,8 @@ def create_post(data: PostCreate, user: User = Depends(get_current_user), db: Se
     for follower_id in follower_ids:
         notify(db, follower_id, user, NotificationType.POST, f"@{user.username} vừa đăng một bài viết", post.id)
     db.commit()
+    if settings.moderation_enabled:
+        background_tasks.add_task(run_post_moderation, post.id, session_factory_from_db(db))
     return post_out(db, get_post_or_404(db, post.id, user), user)
 
 
@@ -69,15 +90,30 @@ def get_post(
 def update_post(
     post_id: uuid.UUID,
     data: PostUpdate,
+    background_tasks: BackgroundTasks,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     post = get_post_or_404(db, post_id, user)
     if post.author_id != user.id:
         raise HTTPException(status_code=403, detail="You can only update your own posts")
+    if settings.moderation_enabled:
+        blocked = fast_prefilter(data.content, post.media)
+        if blocked:
+            raise HTTPException(
+                status_code=422,
+                detail={"message": blocked.reason, "policies": blocked.violated_policies},
+            )
     post.content = data.content.strip()
+    post.moderation_status = ModerationAction.PENDING
+    post.moderation_policies = []
+    post.moderation_confidence = None
+    post.moderation_reason = None
+    post.moderated_at = None
     db.commit()
     db.refresh(post)
+    if settings.moderation_enabled:
+        background_tasks.add_task(run_post_moderation, post.id, session_factory_from_db(db))
     return post_out(db, post, user)
 
 
@@ -95,10 +131,18 @@ def delete_post(post_id: uuid.UUID, user: User = Depends(get_current_user), db: 
 def create_reply(
     post_id: uuid.UUID,
     data: ReplyCreate,
+    background_tasks: BackgroundTasks,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     post = get_post_or_404(db, post_id, user)
+    if settings.moderation_enabled:
+        blocked = fast_prefilter(data.content, [])
+        if blocked:
+            raise HTTPException(
+                status_code=422,
+                detail={"message": blocked.reason, "policies": blocked.violated_policies},
+            )
     reply = Reply(post_id=post.id, author_id=user.id, content=data.content.strip())
     db.add(reply)
     notify(
@@ -106,6 +150,8 @@ def create_reply(
     )
     db.commit()
     db.refresh(reply)
+    if settings.moderation_enabled:
+        background_tasks.add_task(run_reply_moderation, reply.id, session_factory_from_db(db))
     return ReplyOut.model_validate(reply)
 
 
@@ -118,8 +164,17 @@ def get_replies(
 ):
     get_post_or_404(db, post_id, user)
     offset, limit = page
-    stmt = select(Reply).options(selectinload(Reply.author)).where(Reply.post_id == post_id)
-    total = db.scalar(select(func.count()).select_from(Reply).where(Reply.post_id == post_id)) or 0
+    stmt = (
+        select(Reply)
+        .options(selectinload(Reply.author))
+        .where(Reply.post_id == post_id, ~Reply.is_blocked)
+    )
+    total = (
+        db.scalar(
+            select(func.count()).select_from(Reply).where(Reply.post_id == post_id, ~Reply.is_blocked)
+        )
+        or 0
+    )
     items = db.scalars(stmt.order_by(Reply.created_at).offset(offset).limit(limit)).all()
     return ReplyList(
         items=[ReplyOut.model_validate(r) for r in items], total=total, offset=offset, limit=limit
@@ -131,21 +186,36 @@ def update_reply(
     post_id: uuid.UUID,
     reply_id: uuid.UUID,
     data: ReplyCreate,
+    background_tasks: BackgroundTasks,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     reply = db.scalar(
         select(Reply)
         .options(selectinload(Reply.author))
-        .where(Reply.id == reply_id, Reply.post_id == post_id)
+        .where(Reply.id == reply_id, Reply.post_id == post_id, ~Reply.is_blocked)
     )
     if not reply:
         raise HTTPException(status_code=404, detail="Reply not found")
     if reply.author_id != user.id:
         raise HTTPException(status_code=403, detail="You can only update your own replies")
+    if settings.moderation_enabled:
+        blocked = fast_prefilter(data.content, [])
+        if blocked:
+            raise HTTPException(
+                status_code=422,
+                detail={"message": blocked.reason, "policies": blocked.violated_policies},
+            )
     reply.content = data.content.strip()
+    reply.moderation_status = ModerationAction.PENDING
+    reply.moderation_policies = []
+    reply.moderation_confidence = None
+    reply.moderation_reason = None
+    reply.moderated_at = None
     db.commit()
     db.refresh(reply)
+    if settings.moderation_enabled:
+        background_tasks.add_task(run_reply_moderation, reply.id, session_factory_from_db(db))
     return ReplyOut.model_validate(reply)
 
 

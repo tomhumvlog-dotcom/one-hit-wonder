@@ -6,13 +6,16 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     Index,
     Integer,
+    JSON,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -52,6 +55,14 @@ class NotificationType(str, enum.Enum):
     REPOST = "repost"
     BOOKMARK = "bookmark"
     MODERATION = "moderation"
+
+
+class ModerationAction(str, enum.Enum):
+    PENDING = "pending"
+    ALLOW = "allow"
+    LABEL = "label"
+    REVIEW = "review"
+    BLOCK = "block"
 
 
 def uuid_pk():
@@ -112,6 +123,18 @@ class Post(TimestampMixin, Base):
     is_short: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false", index=True
     )
+    moderation_status: Mapped[ModerationAction] = mapped_column(
+        Enum(ModerationAction),
+        default=ModerationAction.PENDING,
+        server_default="PENDING",
+        index=True,
+    )
+    moderation_policies: Mapped[list[str]] = mapped_column(
+        JSON, default=list, server_default=text("'[]'")
+    )
+    moderation_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    moderation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    moderated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     author: Mapped[User] = relationship(back_populates="posts")
     media: Mapped[list["Media"]] = relationship(
@@ -131,6 +154,21 @@ class Reply(TimestampMixin, Base):
     post_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("posts.id", ondelete="CASCADE"), index=True)
     author_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     content: Mapped[str] = mapped_column(String(500))
+    is_blocked: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", index=True
+    )
+    moderation_status: Mapped[ModerationAction] = mapped_column(
+        Enum(ModerationAction),
+        default=ModerationAction.PENDING,
+        server_default="PENDING",
+        index=True,
+    )
+    moderation_policies: Mapped[list[str]] = mapped_column(
+        JSON, default=list, server_default=text("'[]'")
+    )
+    moderation_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    moderation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    moderated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     post: Mapped[Post] = relationship(back_populates="replies")
     author: Mapped[User] = relationship()
@@ -182,6 +220,10 @@ class Media(TimestampMixin, Base):
     size_bytes: Mapped[int] = mapped_column(Integer)
     position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     is_ai_generated: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    ai_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    safety_label: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    safety_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ocr_text: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     post: Mapped[Post | None] = relationship(back_populates="media")
 

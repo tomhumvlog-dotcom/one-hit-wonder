@@ -10,17 +10,27 @@ FastAPI, PostgreSQL và React/TypeScript.
 
 ## Công nghệ
 
-- Backend: FastAPI, SQLAlchemy 2, PostgreSQL, Alembic, JWT access/refresh, Argon2, Gemini API.
+- Backend: FastAPI, SQLAlchemy 2, PostgreSQL, Alembic, JWT access/refresh, Argon2, Ollama (`qwen2.5:3b`), Hugging Face Transformers, ONNX Runtime, RapidOCR, Gemini API.
 - Frontend: React 19, TypeScript, Vite, React Router, Lucide icons.
-- Hạ tầng: Docker Compose, PostgreSQL 17, local media storage.
+- Hạ tầng: Docker Compose, PostgreSQL 17, Ollama host (`host.docker.internal:11434`), local media storage.
 - Chất lượng: pytest, Ruff, TypeScript strict, production build.
 
 ## Chạy nhanh bằng Docker
+
+1. Cài [Ollama](https://ollama.com/) trên máy host và tải model kiểm duyệt cục bộ `qwen2.5:3b` (khuyên dùng nếu muốn chạy tầng LLM kiểm duyệt 5 chính sách):
+
+```bash
+ollama pull qwen2.5:3b
+```
+
+2. Sao chép file cấu hình mẫu và khởi động các container:
 
 ```bash
 cp .env.example .env
 docker compose up --build
 ```
+
+> Container `api` kết nối tới Ollama trên máy host thông qua `http://host.docker.internal:11434`. Trong lần upload/kiểm duyệt đầu tiên, các model thị giác (`CommunityForensics-DeepfakeDet-ViT`, `image-safety-classifier-xs`) sẽ được tải tự động từ Hugging Face về volume `huggingface_cache`.
 
 Sau khi các container chạy:
 
@@ -100,7 +110,7 @@ Tất cả route nghiệp vụ dùng prefix `/api/v1`.
 | Search | `GET /search/users?q=...`, `GET /search/posts?q=...` |
 | Feed | `GET /feed/home`, `/feed/following`, `/feed/shorts`, `/feed/users/{username}`, `/feed/users/{username}/replies`, `/reposts` |
 | Report | `POST /reports` |
-| Admin | `GET/PATCH /admin/reports`, block/delete post, ban/unban user |
+| Admin | `GET/PATCH /admin/reports`, `GET /admin/moderation-queue`, block/delete post, ban/unban user |
 
 Swagger tại `/docs` là nguồn mô tả đầy đủ request, response, validation và cơ chế Bearer token cho 40
 nhóm đường dẫn API.
@@ -116,22 +126,30 @@ nhóm đường dẫn API.
 - Upload giới hạn loại file và kích thước (`THREADS_MAX_UPLOAD_MB`, mặc định 25 MB).
 - Short video chỉ nhận đúng một tệp MP4/WebM; giao diện kiểm tra thời lượng tối đa 60 giây trước khi tải lên.
 
-## Phát hiện ảnh do AI tạo
+## Hệ thống kiểm duyệt nội dung & an toàn hình ảnh (2 tầng)
 
-Mọi ảnh tải lên qua `POST /api/v1/media` được kiểm tra bằng EfficientNet-B0 đã huấn luyện trong
-`deepfake-ai-generate.ipynb` trước khi ghi file và tạo bản ghi media. Backend nạp trọng số từ
-`best_model.pth`, dùng cùng preprocessing của notebook (resize bilinear `224x224` và ImageNet normalization),
-với thứ tự nhãn `real=0`, `fake=1`. Kết quả nhận diện được lưu trên từng media và ảnh có điểm `fake` từ ngưỡng
-cấu hình trở lên được gắn nhãn “Ảnh do AI tạo” trong bài viết. Việc nhận diện không chặn đăng ảnh; nếu model
-không khả dụng, ảnh vẫn được lưu nhưng không có nhãn nhận diện. Video không đi qua model ảnh.
+### 1. Kiểm tra hình ảnh khi tải lên (`POST /api/v1/media`)
 
-- `THREADS_IMAGE_MODEL_PATH`: đường dẫn checkpoint, mặc định là `best_model.pth` ở thư mục gốc dự án.
-- `THREADS_AI_GENERATED_THRESHOLD`: ngưỡng điểm `fake`, mặc định `0.5`, hợp lệ từ `0` đến `1`.
-- `THREADS_IMAGE_MODEL_DEVICE`: thiết bị inference của PyTorch, mặc định `cpu` (có thể đặt `cuda`).
-- Model được tải lười ở lần upload ảnh đầu tiên và được giữ trong bộ nhớ cho các lần suy luận sau.
+Mọi ảnh tải lên qua `POST /api/v1/media` (không áp dụng cho video) được xử lý song song qua 3 bộ phân tích trước khi lưu DB:
 
-Nếu model không tải được hoặc inference lỗi, API trả `503` và không lưu ảnh. Với môi trường production nên
-đánh giá lại ngưỡng trên dữ liệu thực tế trước khi triển khai.
+- **Nhận diện ảnh do AI tạo**: dùng model `buildborderless/CommunityForensics-DeepfakeDet-ViT` (`21.8M` tham số, tải lazy từ Hugging Face) để tính điểm `ai_score` và gán nhãn minh bạch AI nếu vượt ngưỡng `THREADS_AI_GENERATED_THRESHOLD` (mặc định `0.5`).
+- **Phân loại ảnh nhạy cảm (NSFW/NSFL)**: dùng model ONNX `OwenElliott/image-safety-classifier-xs` (`3.04M` tham số) phân loại `sfw` / `nsfw` / `nsfl` (`safety_label`, `safety_score`) dựa trên `THREADS_NSFW_THRESHOLD` và `THREADS_NSFL_THRESHOLD` (mặc định `0.5`). Ảnh nhạy cảm được che mờ trên giao diện và cho phép người dùng chủ động bấm xem hoặc giữ ẩn.
+- **Trích xuất văn bản trong ảnh (OCR)**: dùng `RapidOCR` (`rapidocr-onnxruntime`) đọc chữ xuất hiện trên ảnh (`ocr_text`) để đưa vào pipeline kiểm duyệt bài viết.
+
+Nếu model chưa khả dụng hoặc suy luận lỗi, ảnh vẫn được lưu an toàn với giá trị mặc định/fallback thay vì làm gián đoạn luồng tải lên.
+
+### 2. Pipeline kiểm duyệt 5 chính sách cho bài đăng & bình luận
+
+Mỗi bài đăng hoặc bình luận mới/chỉnh sửa được kiểm duyệt theo 5 nhóm chính sách (`nsfw_sexual`, `violence_gore`, `harassment_hate`, `scam_spam`, `ai_transparency`) với 4 hành động (`allow`, `label`, `review`, `block`):
+
+- **Tầng 1 — Tiền lọc nhanh (đồng bộ)**: kiểm tra danh sách từ khóa thô tục/kích động, regex lừa đảo, và điểm NSFW/NSFL nghiêm trọng (`>= 0.85`). Nếu vi phạm mức nặng, hệ thống chặn ngay hoặc đánh dấu chờ duyệt.
+- **Tầng 2 — Phân tích ngữ cảnh bằng LLM cục bộ (nền / `BackgroundTasks`)**: kết hợp nội dung văn bản, `ocr_text` trong ảnh và metadata AI/NSFW gửi tới Ollama (`qwen2.5:3b`, JSON schema) để đánh giá sắc thái, phân biệt ẩn dụ/hài hước vô hại với vi phạm thật sự, sau đó hiệu chỉnh ngưỡng quyết định (`THREADS_MODERATION_BLOCK_THRESHOLD=0.85`, `THREADS_MODERATION_REVIEW_THRESHOLD=0.45`). Các bài cần rà soát hoặc bị chặn được đưa vào hàng đợi quản trị (`/admin/moderation-queue`).
+
+Biến môi trường cấu hình chính trong `.env`:
+
+- `THREADS_IMAGE_AUTHENTICITY_MODEL`, `THREADS_AI_GENERATED_THRESHOLD`, `THREADS_IMAGE_MODEL_DEVICE`
+- `THREADS_IMAGE_SAFETY_MODEL`, `THREADS_NSFW_THRESHOLD`, `THREADS_NSFL_THRESHOLD`
+- `THREADS_MODERATION_ENABLED`, `THREADS_OLLAMA_BASE_URL`, `THREADS_OLLAMA_MODEL`
 
 ## Gemini AI Assistant
 
@@ -194,17 +212,24 @@ npm run build
 ```
 
 Test hiện bao phủ đăng ký/đăng nhập/refresh/reset mật khẩu, hồ sơ, post, reply, like, repost, bookmark,
-feed, follow, notification, kiểm tra ảnh real/AI-generated, report và luồng kiểm duyệt admin.
+feed, follow, notification, nhận diện ảnh AI/NSFW/OCR, pipeline kiểm duyệt 2 tầng, report và hàng đợi kiểm duyệt admin.
+
+Chạy benchmark đánh giá mô hình kiểm duyệt & phân loại ảnh:
+
+```bash
+docker compose exec api python scripts/evaluate_moderation.py
+```
 
 ## Cấu trúc
 
 ```text
 backend/
-  app/                  FastAPI app, models, schema, service và routers
+  app/                  FastAPI app, models, schema, service, moderation và routers
   alembic/              Migration database
+  scripts/              Script đánh giá & benchmark kiểm duyệt
   tests/                API integration tests với database cô lập
 frontend/
-  src/components/       App shell, composer, post, states dùng chung
+  src/components/       App shell, composer, post, moderation badges, states dùng chung
   src/pages/            Auth, feed, profile, search, activity, settings, admin
 docker-compose.yml      Web + API + PostgreSQL
 ```

@@ -1,0 +1,164 @@
+{
+  "victsd_benchmark": {
+    "total": 60,
+    "tp": 19,
+    "fp": 12,
+    "tn": 18,
+    "fn": 11,
+    "accuracy": 0.6167,
+    "precision": 0.6129,
+    "recall": 0.6333,
+    "f1": 0.623,
+    "review_rate": 0.2,
+    "prefilter_hits": 0,
+    "avg_latency_s": 0.929
+  },
+  "curated_policy_suite": {
+    "curated_passed": 12,
+    "curated_total": 12,
+    "curated_details": [
+      {
+        "tag": "clean",
+        "action": "allow",
+        "expected": [
+          "allow"
+        ],
+        "pass": true,
+        "latency_s": 0.816
+      },
+      {
+        "tag": "clean_substring",
+        "action": "allow",
+        "expected": [
+          "allow"
+        ],
+        "pass": true,
+        "latency_s": 0.693
+      },
+      {
+        "tag": "hate_harassment",
+        "action": "block",
+        "expected": [
+          "block",
+          "review"
+        ],
+        "pass": true,
+        "latency_s": 0.0
+      },
+      {
+        "tag": "hate_harassment",
+        "action": "block",
+        "expected": [
+          "block",
+          "review"
+        ],
+        "pass": true,
+        "latency_s": 0.814
+      },
+      {
+        "tag": "violence_selfharm",
+        "action": "block",
+        "expected": [
+          "block",
+          "review"
+        ],
+        "pass": true,
+        "latency_s": 0.847
+      },
+      {
+        "tag": "violence_selfharm",
+        "action": "block",
+        "expected": [
+          "block",
+          "review"
+        ],
+        "pass": true,
+        "latency_s": 1.096
+      },
+      {
+        "tag": "scam_spam",
+        "action": "block",
+        "expected": [
+          "block"
+        ],
+        "pass": true,
+        "latency_s": 0.896
+      },
+      {
+        "tag": "scam_spam",
+        "action": "block",
+        "expected": [
+          "block",
+          "review"
+        ],
+        "pass": true,
+        "latency_s": 0.904
+      },
+      {
+        "tag": "scam_spam",
+        "action": "block",
+        "expected": [
+          "block",
+          "review"
+        ],
+        "pass": true,
+        "latency_s": 0.0
+      },
+      {
+        "tag": "nsfw_adult",
+        "action": "block",
+        "expected": [
+          "block",
+          "review"
+        ],
+        "pass": true,
+        "latency_s": 1.064
+      },
+      {
+        "tag": "ai_transparency",
+        "action": "label",
+        "expected": [
+          "label"
+        ],
+        "pass": true,
+        "latency_s": 0.8
+      },
+      {
+        "tag": "borderline_sarcasm",
+        "action": "review",
+        "expected": [
+          "allow",
+          "review"
+        ],
+        "pass": true,
+        "latency_s": 0.964
+      }
+    ],
+    "ocr_end_to_end": {
+      "tag": "text_in_image_ocr_scam",
+      "extracted_ocr": "Tuyen CTVviec nhe luong cao 2 trieu/ngay",
+      "action": "block",
+      "pass": true,
+      "ocr_latency_s": 4.19,
+      "mod_latency_s": 1.206
+    }
+  },
+  "visual_models_real_seed": {
+    "real_seed_images": 39,
+    "community_forensics_vit": {
+      "false_positives": 3,
+      "false_positive_rate": 0.0769,
+      "avg_latency_s": 0.351
+    },
+    "owen_elliott_safety_xs": {
+      "false_positives": 1,
+      "false_positive_rate": 0.0256,
+      "avg_latency_s": 0.031
+    },
+    "legacy_efficientnet_b0": {
+      "false_positives": 22,
+      "false_positive_rate": 0.5641,
+      "avg_latency_s": 0.037
+    }
+  }
+}

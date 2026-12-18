@@ -1,375 +1,248 @@
-from threading import Barrier, Thread
+import uuid
+from io import BytesIO
 from unittest.mock import Mock
 
+import httpx
 import pytest
+from PIL import Image
 
-from app.content_moderation import (
-    ContentModerationUnavailableError,
-    ModerationResult,
-    _find_profanity,
-    _generate_with_fallback,
-    _moderate_image_live,
-    moderate_image,
-    moderate_text,
-)
+from app import content_moderation as moderation
 from app.image_authenticity import ImageAuthenticityResult
+from app.image_safety import ImageSafetyResult
+from app.models import ModerationAction, Notification, NotificationType, Post, User, UserRole
 from app.routers import media as media_router
-from app.routers import posts as posts_router
+from tests.conftest import TestingSession
 
 
-def test_text_violation_is_rejected_before_post_creation(client, registered, monkeypatch):
-    _, headers = registered
-    monkeypatch.setattr(
-        posts_router,
-        "moderate_text",
-        lambda _: ModerationResult(False, "hate speech", "Nội dung công kích nhóm người", 94),
+def png_bytes() -> bytes:
+    buf = BytesIO()
+    Image.new("RGB", (8, 8), color="white").save(buf, format="PNG")
+    return buf.getvalue()
+
+
+@pytest.fixture
+def moderation_enabled(monkeypatch):
+    monkeypatch.setattr(moderation.settings, "moderation_enabled", True)
+
+
+def test_profanity_and_scam_prefilter_respects_word_boundaries(moderation_enabled):
+    assert moderation.find_profanity("địt") == "địt"
+    assert moderation.find_profanity("ĐỊT!") == "địt"
+    assert moderation.find_profanity("dịch vụ tốt") is None
+
+    scam = moderation.fast_prefilter(
+        "Nhận thưởng 5 triệu ngay tại bit.ly/qua-tang",
+        [],
     )
+    assert scam is not None
+    assert scam.action == ModerationAction.BLOCK
+    assert scam.violated_policies == ["scam_spam"]
 
-    response = client.post(
+
+def test_prefilter_rejects_profane_post_and_unsafe_image_before_persistence(
+    client, registered, moderation_enabled, monkeypatch, test_upload_dir
+):
+    _, headers = registered
+
+    bad_text = client.post(
         "/api/v1/posts",
         headers=headers,
-        json={"content": "Nội dung bị gắn cờ", "media_ids": []},
+        json={"content": "nói đm đi", "media_ids": []},
     )
+    assert bad_text.status_code == 422
+    assert bad_text.json()["detail"]["policies"] == ["hate_harassment"]
 
-    assert response.status_code == 422
-    assert response.json()["detail"]["category"] == "hate speech"
-
-
-@pytest.mark.parametrize("text", ["địt", "ĐỊT!", "địt, thật à?", "nói dm đi"])
-def test_profanity_is_rejected_deterministically_in_text(client, registered, monkeypatch, text):
-    _, headers = registered
-    monkeypatch.setattr(posts_router, "moderate_text", moderate_text)
-
-    response = client.post(
-        "/api/v1/posts",
-        headers=headers,
-        json={"content": text, "media_ids": []},
-    )
-
-    assert response.status_code == 422
-    assert response.json()["detail"]["category"] == "profanity"
-
-
-def test_ai_generated_image_detection_result_is_returned_on_post_media(client, registered, monkeypatch, test_upload_dir):
-    _, headers = registered
     monkeypatch.setattr(media_router.settings, "upload_dir", str(test_upload_dir))
     monkeypatch.setattr(
         media_router,
         "classify_image",
-        lambda _: ImageAuthenticityResult(fake_score=0.98, real_score=0.02),
+        lambda _: ImageAuthenticityResult(fake_score=0.05, real_score=0.95),
     )
-    monkeypatch.setattr(media_router, "moderate_image", lambda *_: ModerationResult(True, confidence=99))
-    monkeypatch.setattr(posts_router, "moderate_text", lambda _: ModerationResult(True, confidence=99))
+    monkeypatch.setattr(
+        media_router,
+        "classify_image_safety",
+        lambda _: ImageSafetyResult(nsfl_score=0.92, nsfw_score=0.05, sfw_score=0.03),
+    )
+    monkeypatch.setattr(media_router, "extract_text_from_image", lambda _: "")
+    uploaded = client.post(
+        "/api/v1/media",
+        headers=headers,
+        files={"file": ("gore.png", png_bytes(), "image/png")},
+    ).json()
+    assert uploaded["safety_label"] == "nsfl"
+
+    bad_media_post = client.post(
+        "/api/v1/posts",
+        headers=headers,
+        json={"content": "Xem ảnh này", "media_ids": [uploaded["id"]]},
+    )
+    assert bad_media_post.status_code == 422
+    assert bad_media_post.json()["detail"]["policies"] == ["violence_selfharm"]
+
+
+def test_calibrate_decision_normalizes_confidence_and_protects_ai_images():
+    ai_only = moderation.calibrate_decision(
+        moderation.ModerationDecision(
+            action=moderation.ModerationAction.ALLOW,
+            violated_policies=[],
+            confidence=0.95,
+            reason="",
+        ),
+        [{"is_ai_generated": True, "ai_score": 0.91}],
+    )
+    assert ai_only.action == ModerationAction.LABEL
+    assert ai_only.violated_policies == ["ai_transparency"]
+
+    low_conf_block = moderation.calibrate_decision(
+        moderation.ModerationDecision(
+            action=moderation.ModerationAction.BLOCK,
+            violated_policies=["hate_harassment"],
+            confidence=0.62,
+            reason="Nghi ngờ châm biếm",
+        ),
+        [],
+    )
+    assert low_conf_block.action == ModerationAction.REVIEW
+
+    text_label_high = moderation.calibrate_decision(
+        moderation.ModerationDecision(
+            action=moderation.ModerationAction.LABEL,
+            violated_policies=["hate_harassment"],
+            confidence=0.90,
+            reason="Nội dung có dấu hiệu xúc phạm.",
+        ),
+        [],
+    )
+    assert text_label_high.action == ModerationAction.BLOCK
+
+    text_label_mid = moderation.calibrate_decision(
+        moderation.ModerationDecision(
+            action=moderation.ModerationAction.LABEL,
+            violated_policies=["hate_harassment"],
+            confidence=0.70,
+            reason="Có thể gây khó chịu.",
+        ),
+        [],
+    )
+    assert text_label_mid.action == ModerationAction.REVIEW
+
+
+def test_moderate_with_ollama_parses_json_and_handles_offline_gracefully(monkeypatch):
+    def fake_post(url, json, timeout):
+        assert url.endswith("/api/chat")
+        assert json["format"] == "json"
+        assert "Chữ ẩn trong ảnh" in json["messages"][1]["content"]
+        return Mock(
+            raise_for_status=lambda: None,
+            json=lambda: {
+                "message": {
+                    "content": (
+                        '{"violated_policies": ["scam_spam", "invalid_policy"], '
+                        '"action": "block", "confidence": 95, "reason": "Lừa đảo qua ảnh."}'
+                    )
+                }
+            },
+        )
+
+    monkeypatch.setattr(moderation.httpx, "post", fake_post)
+    result = moderation.moderate_with_ollama(
+        "Xem ảnh nhé",
+        [{"ocr_text": "Chữ ẩn trong ảnh", "is_ai_generated": False}],
+    )
+    assert result.action == ModerationAction.BLOCK
+    assert result.violated_policies == ["scam_spam"]
+    assert result.confidence == pytest.approx(0.95)
+
+    monkeypatch.setattr(
+        moderation.httpx,
+        "post",
+        lambda *args, **kwargs: (_ for _ in ()).throw(httpx.ConnectError("offline")),
+    )
+    with pytest.raises(moderation.ModerationUnavailableError):
+        moderation.moderate_with_ollama("Xin chào", [])
+
+
+def test_background_moderation_blocks_post_notifies_and_populates_admin_queue(
+    client, registered, moderation_enabled, monkeypatch, test_upload_dir
+):
+    first, headers = registered
+    monkeypatch.setattr(media_router.settings, "upload_dir", str(test_upload_dir))
+    monkeypatch.setattr(
+        media_router,
+        "classify_image",
+        lambda _: ImageAuthenticityResult(fake_score=0.05, real_score=0.95),
+    )
+    monkeypatch.setattr(
+        media_router,
+        "classify_image_safety",
+        lambda _: ImageSafetyResult(nsfl_score=0.01, nsfw_score=0.02, sfw_score=0.97),
+    )
+    monkeypatch.setattr(media_router, "extract_text_from_image", lambda _: "Nạp rút 100% uy tín")
 
     uploaded = client.post(
         "/api/v1/media",
         headers=headers,
-        files={"file": ("ai-image.png", b"image bytes", "image/png")},
-    )
-    assert uploaded.status_code == 201, uploaded.text
-    assert uploaded.json()["is_ai_generated"] is True
+        files={"file": ("promo.png", png_bytes(), "image/png")},
+    ).json()
+    assert uploaded["ocr_text"] == "Nạp rút 100% uy tín"
 
+    monkeypatch.setattr(
+        moderation,
+        "moderate_with_ollama",
+        lambda text, signals: moderation.ModerationDecision(
+            action=ModerationAction.BLOCK,
+            violated_policies=["scam_spam"],
+            confidence=0.93,
+            reason="Ảnh chứa quảng cáo cờ bạc lừa đảo.",
+        ),
+    )
     created = client.post(
         "/api/v1/posts",
         headers=headers,
-        json={"content": "Ảnh do AI tạo", "media_ids": [uploaded.json()["id"]]},
+        json={"content": "Mọi người tham khảo", "media_ids": [uploaded["id"]]},
     )
     assert created.status_code == 201, created.text
-    assert created.json()["media"][0]["is_ai_generated"] is True
+    post_id = uuid.UUID(created.json()["id"])
+
+    # Background task ran synchronously under TestClient; post should now be blocked and hidden from feed.
+    assert client.get(f"/api/v1/posts/{post_id}", headers=headers).status_code == 404
+
+    with TestingSession() as db:
+        post = db.get(Post, post_id)
+        assert post.is_blocked is True
+        assert post.moderation_status == ModerationAction.BLOCK
+        assert post.moderation_policies == ["scam_spam"]
+        note = db.query(Notification).filter(Notification.post_id == post_id).first()
+        assert note is not None
+        assert note.type == NotificationType.MODERATION
+
+        admin = db.get(User, uuid.UUID(first["user"]["id"]))
+        admin.role = UserRole.ADMIN
+        db.commit()
+
+    queue = client.get("/api/v1/admin/moderation-queue", headers=headers)
+    assert queue.status_code == 200, queue.text
+    assert queue.json()["total"] == 1
+    assert queue.json()["items"][0]["moderation_status"] == "block"
+
+    unblocked = client.patch(f"/api/v1/admin/posts/{post_id}/unblock", headers=headers)
+    assert unblocked.status_code == 200
+    restored = client.get(f"/api/v1/posts/{post_id}", headers=headers)
+    assert restored.status_code == 200
+    assert restored.json()["moderation_status"] == "allow"
 
 
-def test_ai_origin_alone_is_not_a_moderation_violation():
-    from app.content_moderation import SYSTEM_POLICY
-
-    assert "AI-generated or AI-edited origin alone is not a violation" in SYSTEM_POLICY
-    assert "must not cause rejection" in SYSTEM_POLICY
-
-
-def test_profanity_tokenizer_ignores_substrings_and_normalizes_unicode():
-    assert _find_profanity("địt") == "địt"
-    assert _find_profanity("ĐỊT!") == "địt"
-    assert _find_profanity("địt, thôi") == "địt"
-    assert _find_profanity("dịch vụ tốt") is None
-
-
-def test_allowed_text_is_moderated_and_saved(client, registered, monkeypatch):
+def test_offline_ollama_keeps_post_creation_successful(client, registered, moderation_enabled, monkeypatch):
     _, headers = registered
-    moderation = Mock(return_value=ModerationResult(True, confidence=97))
-    monkeypatch.setattr(posts_router, "moderate_text", moderation)
-
-    response = client.post(
+    monkeypatch.setattr(
+        moderation,
+        "moderate_with_ollama",
+        lambda *_: (_ for _ in ()).throw(moderation.ModerationUnavailableError("offline")),
+    )
+    created = client.post(
         "/api/v1/posts",
         headers=headers,
-        json={"content": "Bài viết bình thường", "media_ids": []},
+        json={"content": "Chào buổi chiều mọi người!", "media_ids": []},
     )
-
-    assert response.status_code == 201, response.text
-    moderation.assert_called_once_with("Bài viết bình thường")
-    assert response.json()["moderation_status"] == "clear"
-
-
-def test_provider_failure_uses_fallback_model(monkeypatch):
-    from app import content_moderation as moderation
-
-    monkeypatch.setattr(moderation.settings, "moderation_model", "primary")
-    monkeypatch.setattr(moderation.settings, "moderation_fallback_model", "fallback")
-    generated_models = []
-
-    def generate_content(*, model, contents, config):
-        generated_models.append(model)
-        if model == "primary":
-            raise RuntimeError("temporarily overloaded")
-        return Mock(text='{"allowed": true, "category": null, "reason": null, "confidence": 99}')
-
-    client = Mock()
-    client.models.generate_content.side_effect = generate_content
-    result = _generate_with_fallback(client, contents="benign text")
-
-    assert generated_models == ["primary", "fallback"]
-    assert result.allowed is True
-    assert result.confidence == 99
-
-
-def test_provider_failure_raises_temporary_unavailable_after_fallback(monkeypatch):
-    from app import content_moderation as moderation
-
-    monkeypatch.setattr(moderation.settings, "moderation_model", "primary")
-    monkeypatch.setattr(moderation.settings, "moderation_fallback_model", "fallback")
-    client = Mock()
-    client.models.generate_content.side_effect = RuntimeError("provider unavailable")
-
-    with pytest.raises(ContentModerationUnavailableError, match="temporarily unavailable"):
-        _generate_with_fallback(client, contents="benign text")
-
-    assert client.models.generate_content.call_count == 2
-
-
-def test_image_checks_run_in_parallel_and_violations_are_rejected(client, registered, monkeypatch, test_upload_dir):
-    _, headers = registered
-    monkeypatch.setattr(media_router.settings, "upload_dir", str(test_upload_dir))
-    barrier = Barrier(2, timeout=5)
-    completed = []
-
-    def classify(_):
-        barrier.wait()
-        completed.append("authenticity")
-        return ImageAuthenticityResult(fake_score=0.05, real_score=0.95)
-
-    def moderate(*_):
-        barrier.wait()
-        completed.append("moderation")
-        return ModerationResult(False, "profanity", "Ảnh vi phạm", 100)
-
-    monkeypatch.setattr(media_router, "classify_image", classify)
-    monkeypatch.setattr(media_router, "moderate_image", moderate)
-
-    response = client.post(
-        "/api/v1/media",
-        headers=headers,
-        files={"file": ("photo.png", b"test image", "image/png")},
-    )
-
-    assert response.status_code == 422
-    assert response.json()["detail"] == "Ảnh vi phạm tiêu chuẩn, vui lòng dùng ảnh khác."
-    assert sorted(completed) == ["authenticity", "moderation"]
-    assert list(test_upload_dir.iterdir()) == []
-
-
-def test_image_violation_is_rejected_without_saving_file(client, registered, monkeypatch, test_upload_dir):
-    _, headers = registered
-    monkeypatch.setattr(media_router.settings, "upload_dir", str(test_upload_dir))
-    monkeypatch.setattr(
-        media_router,
-        "classify_image",
-        lambda _: ImageAuthenticityResult(fake_score=0.1, real_score=0.9),
-    )
-    monkeypatch.setattr(
-        media_router,
-        "moderate_image",
-        lambda *_: ModerationResult(False, "sexual content", "Ảnh chứa nội dung cấm", 99),
-    )
-
-    response = client.post(
-        "/api/v1/media",
-        headers=headers,
-        files={"file": ("photo.png", b"test image", "image/png")},
-    )
-
-    assert response.status_code == 422
-    assert response.json()["detail"] == "Ảnh vi phạm tiêu chuẩn, vui lòng dùng ảnh khác."
-    assert list(test_upload_dir.iterdir()) == []
-
-
-def test_moderated_image_can_be_used_as_avatar(client, registered, monkeypatch, test_upload_dir):
-    _, headers = registered
-    monkeypatch.setattr(media_router.settings, "upload_dir", str(test_upload_dir))
-    monkeypatch.setattr(
-        media_router,
-        "classify_image",
-        lambda _: ImageAuthenticityResult(fake_score=0.02, real_score=0.98),
-    )
-    monkeypatch.setattr(media_router, "moderate_image", lambda *_: ModerationResult(True, confidence=99))
-
-    uploaded = client.post(
-        "/api/v1/media",
-        headers=headers,
-        files={"file": ("avatar.png", b"image bytes", "image/png")},
-    )
-    assert uploaded.status_code == 201, uploaded.text
-
-    updated = client.patch(
-        "/api/v1/users/me",
-        headers=headers,
-        json={"avatar_url": uploaded.json()["url"]},
-    )
-
-    assert updated.status_code == 200, updated.text
-    assert updated.json()["avatar_url"] == uploaded.json()["url"]
-
-
-def test_unmoderated_or_other_users_image_cannot_be_avatar(client, registered, monkeypatch, test_upload_dir):
-    _, owner_headers = registered
-    monkeypatch.setattr(media_router.settings, "upload_dir", str(test_upload_dir))
-    monkeypatch.setattr(
-        media_router,
-        "classify_image",
-        lambda _: ImageAuthenticityResult(fake_score=0.02, real_score=0.98),
-    )
-    monkeypatch.setattr(media_router, "moderate_image", lambda *_: ModerationResult(True, confidence=99))
-    uploaded = client.post(
-        "/api/v1/media",
-        headers=owner_headers,
-        files={"file": ("avatar.png", b"image bytes", "image/png")},
-    )
-    assert uploaded.status_code == 201, uploaded.text
-
-    unverified = client.patch(
-        "/api/v1/users/me",
-        headers=owner_headers,
-        json={"avatar_url": "http://localhost:8000/uploads/unverified.png"},
-    )
-    assert unverified.status_code == 422
-
-    other = client.post(
-        "/api/v1/auth/register",
-        json={"email": "other@example.com", "username": "other.user", "password": "Password123!"},
-    ).json()
-    other_headers = {"Authorization": f"Bearer {other['access_token']}"}
-    not_owned = client.patch(
-        "/api/v1/users/me",
-        headers=other_headers,
-        json={"avatar_url": uploaded.json()["url"]},
-    )
-    assert not_owned.status_code == 422
-
-
-def test_image_moderation_uses_live_session_and_parses_transcript(monkeypatch):
-    from app import content_moderation as moderation
-    from google.genai import types
-
-    image_part = types.Part.from_bytes(data=b"image bytes", mime_type="image/png")
-    response = Mock()
-    response.server_content.output_transcription.text = (
-        "QUYẾT ĐỊNH: REJECTED | NHÓM: profanity | LÝ DO: Ảnh có chữ tục"
-    )
-    response.server_content.model_turn = None
-    response.server_content.turn_complete = True
-
-    class Receive:
-        def __init__(self):
-            self.sent = False
-
-        def __aiter__(self):
-            return self
-
-        async def __anext__(self):
-            if self.sent:
-                raise StopAsyncIteration
-            self.sent = True
-            return response
-
-    class LiveSession:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_):
-            return False
-
-        async def send_client_content(self, *, turns, turn_complete):
-            assert turn_complete is True
-            assert image_part in turns.parts
-            assert "Speak exactly one moderation decision" in turns.parts[0].text
-
-        def receive(self):
-            return Receive()
-
-    client = Mock()
-    client.aio.live.connect.return_value = LiveSession()
-    monkeypatch.setattr(moderation.settings, "moderation_live_image_model", "gemini-4-live-test")
-    result = _moderate_image_live(client, image_part)
-
-    client.aio.live.connect.assert_called_once()
-    assert client.aio.live.connect.call_args.kwargs["model"] == "gemini-4-live-test"
-    config = client.aio.live.connect.call_args.kwargs["config"]
-    assert config.response_modalities == ["AUDIO"]
-    assert config.output_audio_transcription.language_codes == ["vi-VN"]
-    assert "Strict app rule" in config.system_instruction
-    assert "profanity" in config.system_instruction
-    assert result.allowed is False
-    assert result.category == "profanity"
-
-
-def test_moderate_image_builds_live_image_part(monkeypatch):
-    from app import content_moderation as moderation
-    from google.genai import types
-
-    client = Mock()
-    client.aio.live.connect.return_value = None
-    image_part = types.Part.from_bytes(data=b"test image", mime_type="image/png")
-    part_builder = Mock(return_value=image_part)
-    monkeypatch.setattr(moderation, "_client", lambda: client)
-    monkeypatch.setattr(moderation, "_image_part", part_builder)
-    monkeypatch.setattr(moderation, "_moderate_image_live", lambda live_client, part: ModerationResult(True))
-
-    result = moderation.moderate_image(b"test image", "image/png")
-
-    part_builder.assert_called_once_with(b"test image", "image/png")
-    assert result.allowed is True
-
-
-def test_short_video_post_skips_text_moderation(client, registered, monkeypatch, test_upload_dir):
-    _, headers = registered
-    monkeypatch.setattr(media_router.settings, "upload_dir", str(test_upload_dir))
-    uploaded = client.post(
-        "/api/v1/media",
-        headers=headers,
-        files={"file": ("clip.mp4", b"video bytes", "video/mp4")},
-    )
-    assert uploaded.status_code == 201, uploaded.text
-    review = Mock(side_effect=AssertionError("short posts skip moderation"))
-    monkeypatch.setattr(posts_router, "moderate_text", review)
-
-    response = client.post(
-        "/api/v1/posts",
-        headers=headers,
-        json={"content": "Short caption", "media_ids": [uploaded.json()["id"]], "is_short": True},
-    )
-
-    assert response.status_code == 201, response.text
-    review.assert_not_called()
-
-
-def test_video_upload_skips_image_moderation(client, registered, monkeypatch, test_upload_dir):
-    _, headers = registered
-    monkeypatch.setattr(media_router.settings, "upload_dir", str(test_upload_dir))
-    moderation = Mock(side_effect=AssertionError("video must not be moderated as an image"))
-    monkeypatch.setattr(media_router, "moderate_image", moderation)
-
-    response = client.post(
-        "/api/v1/media",
-        headers=headers,
-        files={"file": ("clip.mp4", b"video bytes", "video/mp4")},
-    )
-
-    assert response.status_code == 201, response.text
-    moderation.assert_not_called()
+    assert created.status_code == 201
+    assert created.json()["moderation_status"] == "pending"

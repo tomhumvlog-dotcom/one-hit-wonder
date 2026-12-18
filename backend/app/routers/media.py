@@ -14,6 +14,8 @@ from app.image_authenticity import (
     InvalidImageError,
     classify_image,
 )
+from app.image_ocr import OCRUnavailableError, extract_text_from_image
+from app.image_safety import ImageSafetyUnavailableError, classify_image_safety
 from app.models import Media, User
 from app.schemas import MediaOut, Message
 
@@ -45,16 +47,43 @@ async def upload_media(
         raise HTTPException(status_code=413, detail=f"Tệp vượt quá {settings.max_upload_mb} MB")
 
     is_ai_generated = None
+    ai_score = None
+    safety_label = None
+    safety_score = None
+    ocr_text = None
     if content_type in IMAGE_TYPES:
+        auth_checked = False
         try:
             result = await run_in_threadpool(classify_image, content)
             is_ai_generated = result.is_ai_generated
+            ai_score = result.fake_score
+            auth_checked = True
         except InvalidImageError as exc:
             raise HTTPException(status_code=415, detail="Tệp tải lên không phải là ảnh hợp lệ") from exc
         except ImageAuthenticityUnavailableError:
             # Let uploads continue if the detector is temporarily unavailable;
             # null means this image has not been classified.
             is_ai_generated = None
+            ai_score = None
+
+        try:
+            safety_result = await run_in_threadpool(classify_image_safety, content)
+            safety_label = safety_result.label
+            safety_score = safety_result.score
+        except InvalidImageError as exc:
+            if not auth_checked:
+                raise HTTPException(
+                    status_code=415, detail="Tệp tải lên không phải là ảnh hợp lệ"
+                ) from exc
+        except ImageSafetyUnavailableError:
+            safety_label = None
+            safety_score = None
+
+        try:
+            extracted = await run_in_threadpool(extract_text_from_image, content)
+            ocr_text = extracted or None
+        except (InvalidImageError, OCRUnavailableError):
+            ocr_text = None
 
     suffix = ALLOWED_TYPES[content_type]
     filename = f"{uuid.uuid4().hex}{suffix}"
@@ -70,6 +99,10 @@ async def upload_media(
         mime_type=content_type,
         size_bytes=len(content),
         is_ai_generated=is_ai_generated,
+        ai_score=ai_score,
+        safety_label=safety_label,
+        safety_score=safety_score,
+        ocr_text=ocr_text,
     )
     try:
         db.add(media)

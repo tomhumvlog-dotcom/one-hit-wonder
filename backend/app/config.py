@@ -1,10 +1,7 @@
 from functools import lru_cache
-from pathlib import Path
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
@@ -20,9 +17,21 @@ class Settings(BaseSettings):
     upload_dir: str = "uploads"
     media_base_url: str = "http://localhost:8000/uploads"
     max_upload_mb: int = 25
-    image_model_path: str = str(PROJECT_ROOT / "best_model.pth")
+    image_authenticity_model: str = "buildborderless/CommunityForensics-DeepfakeDet-ViT"
     ai_generated_threshold: float = Field(default=0.5, ge=0, le=1)
     image_model_device: str = "cpu"
+    image_safety_model: str = "OwenElliott/image-safety-classifier-xs"
+    image_safety_onnx_filename: str = "onnx/image-safety-classifier-xs.onnx"
+    nsfw_threshold: float = Field(default=0.5, ge=0, le=1)
+    nsfl_threshold: float = Field(default=0.5, ge=0, le=1)
+    moderation_enabled: bool = True
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "qwen2.5:3b"
+    ollama_timeout_seconds: float = Field(default=30.0, gt=0)
+    ollama_keep_alive: str = "30m"
+    ollama_num_ctx: int = Field(default=2048, ge=512, le=32768)
+    moderation_block_threshold: float = Field(default=0.85, ge=0, le=1)
+    moderation_review_threshold: float = Field(default=0.45, ge=0, le=1)
     api_key_encryption_secret: SecretStr | None = None
     gemini_model: str = "gemini-2.5-flash"
     florence_model: str = "florence-community/Florence-2-large"

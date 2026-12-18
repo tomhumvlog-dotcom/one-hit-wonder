@@ -25,7 +25,7 @@ def user_public(db: Session, user: User, viewer: User | None = None, include_ema
         select(func.count())
         .select_from(Reply)
         .join(Post)
-        .where(Reply.author_id == user.id, ~Post.is_blocked)
+        .where(Reply.author_id == user.id, ~Reply.is_blocked, ~Post.is_blocked)
     ) or 0
     reposts = db.scalar(
         select(func.count())
@@ -63,7 +63,10 @@ def post_query(viewer: User | None = None):
 
 def post_out(db: Session, post: Post, viewer: User | None = None) -> PostOut:
     likes = db.scalar(select(func.count()).select_from(Like).where(Like.post_id == post.id)) or 0
-    replies = db.scalar(select(func.count()).select_from(Reply).where(Reply.post_id == post.id)) or 0
+    replies = (
+        db.scalar(select(func.count()).select_from(Reply).where(Reply.post_id == post.id, ~Reply.is_blocked))
+        or 0
+    )
     reposts = db.scalar(select(func.count()).select_from(Repost).where(Repost.post_id == post.id)) or 0
     return PostOut(
         id=post.id,
@@ -71,6 +74,12 @@ def post_out(db: Session, post: Post, viewer: User | None = None) -> PostOut:
         author=user_summary(post.author),
         media=[MediaOut.model_validate(item) for item in post.media],
         is_short=post.is_short,
+        is_blocked=post.is_blocked,
+        moderation_status=post.moderation_status,
+        moderation_policies=post.moderation_policies or [],
+        moderation_confidence=post.moderation_confidence,
+        moderation_reason=post.moderation_reason,
+        moderated_at=post.moderated_at,
         created_at=post.created_at,
         updated_at=post.updated_at,
         likes_count=likes,

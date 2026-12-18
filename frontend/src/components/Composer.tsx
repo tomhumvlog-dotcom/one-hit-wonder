@@ -1,4 +1,4 @@
-import { ImagePlus, LoaderCircle, Send, Sparkles, Video, X } from 'lucide-react';
+import { ImagePlus, LoaderCircle, Send, ShieldAlert, Sparkles, Video, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../App';
@@ -120,6 +120,10 @@ export function Composer({ onCreated, variant = 'post' }: { onCreated: (post: Po
                 {item.mime_type.startsWith('video/')
                   ? <video src={item.url} controls />
                   : <img src={item.url} alt="Ảnh chuẩn bị đăng" />}
+                {item.is_ai_generated && <span className="ai-image-label"><Sparkles size={14} /> Ảnh do AI tạo</span>}
+                {(item.safety_label === 'nsfw' || item.safety_label === 'nsfl') && (
+                  <span className="safety-image-label"><ShieldAlert size={14} /> Ảnh có dấu hiệu nhạy cảm</span>
+                )}
                 <button className="media-remove" onClick={() => removeMedia(item)} aria-label="Xóa tệp"><X /></button>
                 {user.ai_assistant_enabled && item.mime_type.startsWith('image/') && (
                   <button className="media-caption" onClick={() => { setCaptionTarget(item); setAiOpen(false); }} aria-label="Trò chuyện với AI để tạo caption">

@@ -1,10 +1,11 @@
 import { formatDistanceToNowStrict } from 'date-fns';
 import { vi } from 'date-fns/locale';
-import { Bookmark, Heart, MessageCircle, MoreHorizontal, Pencil, Repeat2, Send, Shield, Sparkles, Trash2 } from 'lucide-react';
+import { Bookmark, Eye, EyeOff, Heart, MessageCircle, MoreHorizontal, Pencil, Repeat2, Send, Shield, ShieldAlert, Sparkles, Trash2 } from 'lucide-react';
 import { FormEvent, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../App';
+import { formatPolicyLabel } from '../moderationLabels';
 import type { Post } from '../types';
 import { Avatar } from './Avatar';
 import { AIAssistantPanel } from './AIAssistantPanel';
@@ -32,6 +33,7 @@ export function PostCard({ initial, onDelete, onUpdate }: { initial: Post; onDel
   const [moderating, setModerating] = useState(false);
   const [removed, setRemoved] = useState(false);
   const [mediaDetails, setMediaDetails] = useState(false);
+  const [revealedMedia, setRevealedMedia] = useState<Record<string, boolean>>({});
   useEffect(() => { setPost(initial); }, [initial]);
 
   const removeFromView = () => { setRemoved(true); onDelete?.(post.id); };
@@ -99,14 +101,38 @@ export function PostCard({ initial, onDelete, onUpdate }: { initial: Post; onDel
           </div>
         </header>
         {post.media.length > 0 && <div className={`post-media-grid ${post.media.length === 1 ? 'single' : ''}`}>
-        {post.media.map((media) => media.mime_type.startsWith('video/') ? (
-          <video key={media.id} className="post-media" controls src={media.url} />
-        ) : (
-          <div className="post-media-item" key={media.id}>
-            <img className="post-media" src={media.url} alt={`Bài viết của ${post.author.display_name}`} loading="lazy" />
-            {media.is_ai_generated === true && <AIImageBadge result compact />}
-          </div>
-        ))}
+        {post.media.map((media) => {
+          const isSensitive = media.safety_label === 'nsfw' || media.safety_label === 'nsfl';
+          const isHidden = isSensitive && !revealedMedia[media.id];
+          return media.mime_type.startsWith('video/') ? (
+            <video key={media.id} className="post-media" controls src={media.url} />
+          ) : (
+            <div className="post-media-item" key={media.id}>
+              <div className="post-image-frame">
+                <img
+                  className={`post-media ${isHidden ? 'is-blurred' : ''}`}
+                  src={media.url}
+                  alt={`Bài viết của ${post.author.display_name}`}
+                  loading="lazy"
+                />
+                {isHidden && (
+                  <div className="sensitive-media-overlay">
+                    <EyeOff size={20} />
+                    <b>{media.safety_label === 'nsfl' ? 'Cảnh báo nội dung bạo lực' : 'Nội dung có thể nhạy cảm'}</b>
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      onClick={() => setRevealedMedia((current) => ({ ...current, [media.id]: true }))}
+                    >
+                      <Eye size={15} /> Xem ảnh
+                    </button>
+                  </div>
+                )}
+              </div>
+              {media.is_ai_generated === true && <AIImageBadge result compact />}
+            </div>
+          );
+        })}
         </div>}
         <div className="post-actions">
           <button className={post.liked ? 'active-like' : ''} onClick={() => toggle('likes', post.liked)}>
@@ -136,6 +162,22 @@ export function PostCard({ initial, onDelete, onUpdate }: { initial: Post; onDel
         {error && !editing && <p className="form-error action-feedback" role="alert">{error}</p>}
         {message && <p className="form-success action-feedback" role="status">{message}</p>}
         {post.content && <p className="post-content"><Link to={`/${post.author.username}`}>{post.author.username}</Link> {post.content}</p>}
+        {(post.moderation_status === 'review' || (post.moderation_status === 'label' && (post.moderation_policies || []).some((policy) => policy !== 'ai_transparency'))) && (
+          <div className={`post-moderation-banner ${post.moderation_status}`}>
+            <ShieldAlert size={15} />
+            <div>
+              <b>
+                {post.moderation_status === 'review'
+                  ? 'Nội dung đang được xem xét theo tiêu chuẩn cộng đồng'
+                  : 'Lưu ý nội dung'}
+              </b>
+              {(post.moderation_policies?.length ?? 0) > 0 && (
+                <span> · {post.moderation_policies!.map(formatPolicyLabel).join(', ')}</span>
+              )}
+              {post.moderation_reason && <p>{post.moderation_reason}</p>}
+            </div>
+          </div>
+        )}
         {aiOpen && <AIAssistantPanel postId={post.id} />}
         {post.replies_count > 0 && !repliesOpen && (
           <button className="conversation-trigger" onClick={() => setRepliesOpen(true)}>

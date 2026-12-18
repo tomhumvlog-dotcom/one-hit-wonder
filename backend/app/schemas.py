@@ -2,9 +2,9 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator, model_validator
 
-from app.models import NotificationType, ReportStatus, UserRole, UserStatus
+from app.models import ModerationAction, NotificationType, ReportStatus, UserRole, UserStatus
 
 
 class ORMModel(BaseModel):
@@ -18,7 +18,7 @@ class Message(BaseModel):
 class UserCreate(BaseModel):
     email: EmailStr
     username: str = Field(min_length=3, max_length=30, pattern=r"^[a-zA-Z0-9_.]+$")
-    display_name: str = Field(min_length=1, max_length=80)
+    display_name: str | None = Field(default=None, min_length=1, max_length=80)
     password: str = Field(min_length=8, max_length=128)
 
 
@@ -94,6 +94,10 @@ class MediaOut(ORMModel):
     mime_type: str
     size_bytes: int
     is_ai_generated: bool | None = None
+    ai_score: float | None = None
+    safety_label: str | None = None
+    safety_score: float | None = None
+    ocr_text: str | None = None
     created_at: datetime
 
 
@@ -121,6 +125,12 @@ class PostOut(ORMModel):
     author: UserSummary
     media: list[MediaOut] = []
     is_short: bool = False
+    is_blocked: bool = False
+    moderation_status: ModerationAction = ModerationAction.PENDING
+    moderation_policies: list[str] = Field(default_factory=list)
+    moderation_confidence: float | None = None
+    moderation_reason: str | None = None
+    moderated_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
     likes_count: int = 0
@@ -129,6 +139,11 @@ class PostOut(ORMModel):
     liked: bool = False
     reposted: bool = False
     bookmarked: bool = False
+
+    @field_validator("moderation_policies", mode="before")
+    @classmethod
+    def ensure_policies_list(cls, value):
+        return value or []
 
 
 class ReplyCreate(BaseModel):
@@ -140,8 +155,19 @@ class ReplyOut(ORMModel):
     post_id: uuid.UUID
     content: str
     author: UserSummary
+    is_blocked: bool = False
+    moderation_status: ModerationAction = ModerationAction.PENDING
+    moderation_policies: list[str] = Field(default_factory=list)
+    moderation_confidence: float | None = None
+    moderation_reason: str | None = None
+    moderated_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("moderation_policies", mode="before")
+    @classmethod
+    def ensure_reply_policies_list(cls, value):
+        return value or []
 
 
 class UserList(BaseModel):

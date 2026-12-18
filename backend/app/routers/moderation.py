@@ -1,22 +1,33 @@
 import uuid
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
 from app.deps import get_current_user, pagination, require_admin
-from app.models import Notification, NotificationType, Post, Report, ReportStatus, User, UserStatus
+from app.models import (
+    ModerationAction,
+    Notification,
+    NotificationType,
+    Post,
+    Report,
+    ReportStatus,
+    User,
+    UserStatus,
+)
 from app.schemas import (
     AdminUserAction,
     Message,
+    PostList,
     ReportCreate,
     ReportList,
     ReportModerate,
     ReportOut,
     UserPublic,
 )
-from app.services import user_public
+from app.services import post_out, user_public
 
 reports_router = APIRouter(prefix="/reports", tags=["Report"])
 admin_router = APIRouter(prefix="/admin", tags=["Admin"])
@@ -100,12 +111,44 @@ def admin_delete_post(post_id: uuid.UUID, admin: User = Depends(require_admin), 
     return Message(message="Post deleted by moderator")
 
 
+@admin_router.get("/moderation-queue", response_model=PostList)
+def get_moderation_queue(
+    moderation_status: ModerationAction | None = None,
+    page: tuple[int, int] = Depends(pagination),
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    offset, limit = page
+    statuses = (
+        [moderation_status]
+        if moderation_status is not None
+        else [ModerationAction.REVIEW, ModerationAction.BLOCK]
+    )
+    stmt = (
+        select(Post)
+        .options(selectinload(Post.author), selectinload(Post.media))
+        .where(Post.moderation_status.in_(statuses))
+    )
+    total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
+    posts = db.scalars(
+        stmt.order_by(Post.created_at.desc()).offset(offset).limit(limit)
+    ).all()
+    return PostList(
+        items=[post_out(db, item, admin) for item in posts],
+        total=total,
+        offset=offset,
+        limit=limit,
+    )
+
+
 @admin_router.patch("/posts/{post_id}/block", response_model=Message)
 def block_post(post_id: uuid.UUID, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     post = db.get(Post, post_id)
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
     post.is_blocked = True
+    post.moderation_status = ModerationAction.BLOCK
+    post.moderated_at = datetime.now(UTC)
     db.add(
         Notification(
             user_id=post.author_id,
@@ -125,6 +168,8 @@ def unblock_post(post_id: uuid.UUID, admin: User = Depends(require_admin), db: S
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
     post.is_blocked = False
+    post.moderation_status = ModerationAction.ALLOW
+    post.moderated_at = datetime.now(UTC)
     db.add(Notification(user_id=post.author_id, actor_id=admin.id, type=NotificationType.MODERATION,
                         post_id=post.id, message="Đội ngũ quản trị đã khôi phục bài viết của bạn"))
     db.commit()

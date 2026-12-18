@@ -57,9 +57,9 @@ export default function App() {
     <AuthContext.Provider value={{ user, setUser, logout }}>
       <Routes>
         <Route path="/moderation-results" element={<ModerationResultsPage />} />
-        <Route path="/auth" element={user ? <Navigate to={user.display_name_completed ? '/' : '/complete-profile'} replace /> : <AuthPage />} />
-        <Route path="/forgot-password" element={user ? <Navigate to={user.display_name_completed ? '/' : '/complete-profile'} replace /> : <AuthPage initialMode="forgot" />} />
-        <Route path="/reset-password" element={user ? <Navigate to={user.display_name_completed ? '/' : '/complete-profile'} replace /> : <AuthPage initialMode="reset" />} />
+        <Route path="/auth" element={user ? <Navigate to={user.display_name_completed !== false ? '/' : '/complete-profile'} replace /> : <AuthPage />} />
+        <Route path="/forgot-password" element={user ? <Navigate to={user.display_name_completed !== false ? '/' : '/complete-profile'} replace /> : <AuthPage initialMode="forgot" />} />
+        <Route path="/reset-password" element={user ? <Navigate to={user.display_name_completed !== false ? '/' : '/complete-profile'} replace /> : <AuthPage initialMode="reset" />} />
         <Route element={<RequireUser />}>
           <Route path="/complete-profile" element={user?.display_name_completed === false ? <DisplayNamePage /> : <Navigate to="/" replace />} />
         </Route>

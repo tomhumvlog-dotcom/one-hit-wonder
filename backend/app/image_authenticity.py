@@ -1,11 +1,10 @@
 import logging
 from dataclasses import dataclass
-from io import BytesIO
-from pathlib import Path
 from threading import Lock
 from typing import Any
 
 from app.config import settings
+from app.image_utils import InvalidImageError, decode_rgb_image
 
 logger = logging.getLogger(__name__)
 
@@ -13,13 +12,13 @@ _load_lock = Lock()
 _inference_lock = Lock()
 _classifier: Any | None = None
 
-IMAGE_SIZE = 224
-IMAGENET_MEAN = (0.485, 0.456, 0.406)
-IMAGENET_STD = (0.229, 0.224, 0.225)
-
-
-class InvalidImageError(ValueError):
-    pass
+__all__ = [
+    "ImageAuthenticityResult",
+    "ImageAuthenticityUnavailableError",
+    "InvalidImageError",
+    "classify_image",
+    "get_classifier",
+]
 
 
 class ImageAuthenticityUnavailableError(RuntimeError):
@@ -28,6 +27,8 @@ class ImageAuthenticityUnavailableError(RuntimeError):
 
 @dataclass(frozen=True)
 class ImageAuthenticityResult:
+    """Prediction scores from the AI-generated image authenticity classifier."""
+
     fake_score: float
     real_score: float
 
@@ -36,76 +37,42 @@ class ImageAuthenticityResult:
         return self.fake_score >= settings.ai_generated_threshold
 
 
-class _EfficientNetAuthenticityClassifier:
-    def __init__(self, checkpoint_path: str, device_name: str):
+class _ViTAuthenticityClassifier:
+    """Wrapper around CommunityForensics ViT-Small general AI-image detector."""
+
+    def __init__(self, model_id: str, device_name: str):
         import torch
-        from torch import nn
-        from torchvision import models, transforms
-        from torchvision.transforms import InterpolationMode
-
-        class AIImageDetector(nn.Module):
-            def __init__(self, backbone, feature_dim: int, dropout: float = 0.4):
-                super().__init__()
-                self.backbone = backbone
-                self.avgpool = nn.AdaptiveAvgPool2d(1)
-                self.classifier = nn.Sequential(
-                    nn.Dropout(p=dropout),
-                    nn.Linear(feature_dim, 1),
-                )
-
-            def forward(self, inputs):
-                features = self.backbone(inputs)
-                pooled = self.avgpool(features)
-                return self.classifier(torch.flatten(pooled, 1))
-
-        path = Path(checkpoint_path).expanduser()
-        if not path.is_absolute():
-            path = Path(__file__).resolve().parents[2] / path
-        path = path.resolve()
-        if not path.is_file():
-            raise FileNotFoundError(f"Image authenticity checkpoint was not found: {path}")
+        from transformers import AutoImageProcessor, AutoModelForImageClassification
 
         self.device = torch.device(device_name)
-        efficientnet = models.efficientnet_b0(weights=None)
-        model = AIImageDetector(
-            backbone=efficientnet.features,
-            feature_dim=efficientnet.classifier[1].in_features,
-        )
-        checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-        if not isinstance(checkpoint, dict) or "model_state_dict" not in checkpoint:
-            raise ValueError("Image authenticity checkpoint has an invalid format")
-        state_dict = checkpoint["model_state_dict"]
-        model.load_state_dict(state_dict, strict=True)
-        self.model = model.to(self.device).eval()
-        self.transform = transforms.Compose(
-            [
-                transforms.Resize(
-                    (IMAGE_SIZE, IMAGE_SIZE),
-                    interpolation=InterpolationMode.BILINEAR,
-                ),
-                transforms.ToTensor(),
-                transforms.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),
-            ]
+        self.processor = AutoImageProcessor.from_pretrained(model_id)
+        self.model = (
+            AutoModelForImageClassification.from_pretrained(model_id)
+            .to(self.device)
+            .eval()
         )
 
     def __call__(self, image) -> tuple[float, float]:
         import torch
 
-        batch = self.transform(image).unsqueeze(0).to(self.device)
+        inputs = self.processor(images=image, return_tensors="pt")
+        inputs = {key: value.to(self.device) for key, value in inputs.items()}
         with torch.inference_mode():
-            fake_score = torch.sigmoid(self.model(batch)).squeeze().float().cpu().item()
-        # The notebook trains its binary target with real=0 and fake=1.
+            logits = self.model(**inputs).logits
+            fake_score = float(torch.sigmoid(logits).squeeze().float().cpu().item())
+        fake_score = min(max(fake_score, 0.0), 1.0)
         return fake_score, 1.0 - fake_score
 
 
 def get_classifier():
+    """Lazily load and cache the AI-generated image classifier."""
     global _classifier
     if _classifier is None:
         with _load_lock:
             if _classifier is None:
                 try:
-                    _classifier = _EfficientNetAuthenticityClassifier(
-                        checkpoint_path=settings.image_model_path,
+                    _classifier = _ViTAuthenticityClassifier(
+                        model_id=settings.image_authenticity_model,
                         device_name=settings.image_model_device,
                     )
                 except Exception as exc:
@@ -117,18 +84,14 @@ def get_classifier():
 
 
 def classify_image(content: bytes) -> ImageAuthenticityResult:
+    """Classify uploaded image bytes as AI-generated vs authentic."""
     try:
-        from PIL import Image, UnidentifiedImageError
+        image = decode_rgb_image(content)
+    except InvalidImageError:
+        raise
     except ImportError as exc:
         logger.exception("Pillow is unavailable")
         raise ImageAuthenticityUnavailableError("Image decoder is unavailable") from exc
-
-    try:
-        with Image.open(BytesIO(content)) as source:
-            source.load()
-            image = source.convert("RGB")
-    except (OSError, UnidentifiedImageError, ValueError) as exc:
-        raise InvalidImageError("The uploaded file is not a valid image") from exc
 
     try:
         with _inference_lock:
