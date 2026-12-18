@@ -30,7 +30,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-> Container `api` kết nối tới Ollama trên máy host thông qua `http://host.docker.internal:11434`. Trong lần upload/kiểm duyệt đầu tiên, các model thị giác (`CommunityForensics-DeepfakeDet-ViT`, `image-safety-classifier-xs`) sẽ được tải tự động từ Hugging Face về volume `huggingface_cache`.
+> Container `api` kết nối tới Ollama trên máy host thông qua `http://host.docker.internal:11434`. Trong lần upload/kiểm duyệt đầu tiên, các model thị giác (`openfake-swinv2-base`, `openfake-swinv2-base-textgraphics-lora`, `image-safety-classifier-xs`) sẽ được tải tự động từ Hugging Face về volume `huggingface_cache`.
 
 Sau khi các container chạy:
 
@@ -132,7 +132,7 @@ nhóm đường dẫn API.
 
 Mọi ảnh tải lên qua `POST /api/v1/media` (không áp dụng cho video) được xử lý song song qua 3 bộ phân tích trước khi lưu DB:
 
-- **Nhận diện ảnh do AI tạo**: dùng model `buildborderless/CommunityForensics-DeepfakeDet-ViT` (`21.8M` tham số, tải lazy từ Hugging Face) để tính điểm `ai_score` và gán nhãn minh bạch AI nếu vượt ngưỡng `THREADS_AI_GENERATED_THRESHOLD` (mặc định `0.5`).
+- **Nhận diện ảnh do AI tạo**: dùng model `bendavidsteel/openfake-swinv2-base` (`86.9M` tham số, train trên `ComplexDataLab/OpenFake`) kết hợp adapter `bendavidsteel/openfake-swinv2-base-textgraphics-lora` (giảm báo nhầm ảnh chữ/UI/đồ họa, dùng `temperature=2.0`, tải lazy từ Hugging Face) để tính điểm `ai_score` và gán nhãn minh bạch AI nếu vượt ngưỡng `THREADS_AI_GENERATED_THRESHOLD` (mặc định `0.85`).
 - **Phân loại ảnh nhạy cảm (NSFW/NSFL)**: dùng model ONNX `OwenElliott/image-safety-classifier-xs` (`3.04M` tham số) phân loại `sfw` / `nsfw` / `nsfl` (`safety_label`, `safety_score`) dựa trên `THREADS_NSFW_THRESHOLD` và `THREADS_NSFL_THRESHOLD` (mặc định `0.5`). Ảnh nhạy cảm được che mờ trên giao diện và cho phép người dùng chủ động bấm xem hoặc giữ ẩn.
 - **Trích xuất văn bản trong ảnh (OCR)**: dùng `RapidOCR` (`rapidocr-onnxruntime`) đọc chữ xuất hiện trên ảnh (`ocr_text`) để đưa vào pipeline kiểm duyệt bài viết.
 
@@ -147,7 +147,7 @@ Mỗi bài đăng hoặc bình luận mới/chỉnh sửa được kiểm duyệ
 
 Biến môi trường cấu hình chính trong `.env`:
 
-- `THREADS_IMAGE_AUTHENTICITY_MODEL`, `THREADS_AI_GENERATED_THRESHOLD`, `THREADS_IMAGE_MODEL_DEVICE`
+- `THREADS_IMAGE_AUTHENTICITY_MODEL`, `THREADS_IMAGE_AUTHENTICITY_LORA`, `THREADS_IMAGE_AUTHENTICITY_TEMPERATURE`, `THREADS_AI_GENERATED_THRESHOLD`, `THREADS_IMAGE_MODEL_DEVICE`
 - `THREADS_IMAGE_SAFETY_MODEL`, `THREADS_NSFW_THRESHOLD`, `THREADS_NSFL_THRESHOLD`
 - `THREADS_MODERATION_ENABLED`, `THREADS_OLLAMA_BASE_URL`, `THREADS_OLLAMA_MODEL`
 

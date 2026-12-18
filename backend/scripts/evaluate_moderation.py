@@ -4,7 +4,7 @@ Evaluates:
 1. Real Vietnamese comments from Hugging Face `tarudesu/ViCTSD` (test split, balanced 30 toxic + 30 clean).
 2. Curated multi-policy scenarios (5 policies + OCR text-in-image screenshots).
 3. Real seed images (39 photos): False Positive Rate & CPU latency for:
-   - New AI-image detector (`buildborderless/CommunityForensics-DeepfakeDet-ViT`)
+   - AI-image detector (`bendavidsteel/openfake-swinv2-base` + `textgraphics-lora`)
    - Legacy `EfficientNet-B0` (`/models/best_model.pth`) if mounted
    - Image safety classifier (`OwenElliott/image-safety-classifier-xs` ONNX)
    - OCR (`RapidOCR`)
@@ -323,7 +323,7 @@ def evaluate_visual_models() -> dict:
 
     result = {
         "real_seed_images": len(files),
-        "community_forensics_vit": {
+        "openfake_swinv2_base_lora": {
             "false_positives": vit_fp,
             "false_positive_rate": round(vit_fp / len(files), 4) if files else 0.0,
             "avg_latency_s": round(sum(vit_times) / len(vit_times), 3) if vit_times else 0.0,

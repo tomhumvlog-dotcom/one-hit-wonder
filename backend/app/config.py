@@ -17,8 +17,10 @@ class Settings(BaseSettings):
     upload_dir: str = "uploads"
     media_base_url: str = "http://localhost:8000/uploads"
     max_upload_mb: int = 25
-    image_authenticity_model: str = "buildborderless/CommunityForensics-DeepfakeDet-ViT"
-    ai_generated_threshold: float = Field(default=0.5, ge=0, le=1)
+    image_authenticity_model: str = "bendavidsteel/openfake-swinv2-base"
+    image_authenticity_lora: str | None = "bendavidsteel/openfake-swinv2-base-textgraphics-lora"
+    image_authenticity_temperature: float = Field(default=2.0, gt=0)
+    ai_generated_threshold: float = Field(default=0.85, ge=0, le=1)
     image_model_device: str = "cpu"
     image_safety_model: str = "OwenElliott/image-safety-classifier-xs"
     image_safety_onnx_filename: str = "onnx/image-safety-classifier-xs.onnx"
