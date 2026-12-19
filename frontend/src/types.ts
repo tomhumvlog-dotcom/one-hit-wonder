@@ -3,7 +3,7 @@ export type User = {
   avatar_url?: string | null; website?: string | null; role: 'user' | 'admin'; status: string;
   is_verified: boolean; followers_count: number; following_count: number; posts_count: number;
   replies_count: number; reposts_count: number;
-  is_following: boolean; created_at: string; ai_assistant_enabled?: boolean;
+  is_following: boolean; is_private?: boolean; created_at: string; ai_assistant_enabled?: boolean;
   has_google_api_key?: boolean; display_name_completed: boolean; phone_number?: string | null;
 };
 

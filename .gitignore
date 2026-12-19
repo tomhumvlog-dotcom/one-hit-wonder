@@ -12,3 +12,4 @@ frontend/dist/
 .idea/
 .vscode/
 best_model.pth
+*.tsbuildinfo

@@ -47,6 +47,8 @@ def user_public(db: Session, user: User, viewer: User | None = None, include_ema
         values["email"] = user.email
         values["ai_assistant_enabled"] = user.ai_assistant_enabled
         values["has_google_api_key"] = bool(user.google_api_key_encrypted)
+        values["display_name_completed"] = user.display_name_completed
+        values["phone_number"] = user.phone_number
         return UserMe(**values)
     return UserPublic(**values)
 

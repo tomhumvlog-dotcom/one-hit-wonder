@@ -76,6 +76,8 @@ class User(TimestampMixin, Base):
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     username: Mapped[str] = mapped_column(String(30), unique=True, index=True)
     display_name: Mapped[str] = mapped_column(String(80))
+    display_name_completed: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    phone_number: Mapped[str | None] = mapped_column(String(32), nullable=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     bio: Mapped[str | None] = mapped_column(String(500))
     avatar_url: Mapped[str | None] = mapped_column(String(500))

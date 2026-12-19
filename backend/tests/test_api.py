@@ -44,6 +44,47 @@ def test_register_login_and_profile(client, registered):
     assert minimal_register.json()["user"]["display_name"] == "minimal.user"
 
 
+def test_onboarding_completes_profile_and_persists_fields(client):
+    registered = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "onboard@example.com",
+            "username": "onboard.user",
+            "password": "Password123!",
+        },
+    )
+    assert registered.status_code == 201, registered.text
+    data = registered.json()
+    headers = {"Authorization": f"Bearer {data['access_token']}"}
+    assert data["user"]["display_name_completed"] is False
+
+    response = client.patch(
+        "/api/v1/users/me/display-name",
+        headers=headers,
+        json={"display_name": "Linh_27", "phone_number": "+84 912 345 678"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["display_name"] == "Linh_27"
+    assert response.json()["phone_number"] == "+84 912 345 678"
+    assert response.json()["display_name_completed"] is True
+    assert client.get("/api/v1/users/me", headers=headers).json()["display_name_completed"] is True
+
+
+def test_onboarding_rejects_reserved_display_names_and_invalid_phone(client, registered):
+    _, headers = registered
+    reserved = client.patch(
+        "/api/v1/users/me/display-name", headers=headers, json={"display_name": "admin.user"}
+    )
+    assert reserved.status_code == 422
+
+    invalid_phone = client.patch(
+        "/api/v1/users/me/display-name",
+        headers=headers,
+        json={"display_name": "Linh_27", "phone_number": "12-AB"},
+    )
+    assert invalid_phone.status_code == 422
+
+
 def test_password_reset_revokes_old_password(client, registered):
     response = client.post("/api/v1/auth/forgot-password", json={"email": "an@example.com"})
     assert response.status_code == 200

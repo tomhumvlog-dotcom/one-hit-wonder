@@ -8,7 +8,15 @@ from app.api_key_crypto import encrypt_api_key
 from app.database import get_db
 from app.deps import get_current_user, get_optional_user, pagination
 from app.models import Follow, NotificationType, User, UserStatus
-from app.schemas import Message, UserCreate, UserList, UserMe, UserPublic, UserUpdate
+from app.schemas import (
+    Message,
+    OnboardingProfileUpdate,
+    UserCreate,
+    UserList,
+    UserMe,
+    UserPublic,
+    UserUpdate,
+)
 from app.security import hash_password
 from app.services import notify, user_public
 
@@ -34,6 +42,34 @@ def create_account(data: UserCreate, db: Session = Depends(get_db)):
 
 @router.get("/me", response_model=UserMe)
 def get_me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return user_public(db, user, user, include_email=True)
+
+
+@router.patch("/me/display-name", response_model=UserMe)
+def complete_profile(
+    data: OnboardingProfileUpdate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if data.avatar_url:
+        from app.models import Media
+
+        media = db.scalar(
+            select(Media).where(
+                Media.owner_id == user.id,
+                Media.url == data.avatar_url,
+                Media.mime_type.like("image/%"),
+            )
+        )
+        if not media:
+            raise HTTPException(status_code=400, detail="Ảnh đại diện phải được tải lên từ tài khoản này")
+
+    user.display_name = data.display_name
+    user.phone_number = data.phone_number
+    user.avatar_url = data.avatar_url
+    user.display_name_completed = True
+    db.commit()
+    db.refresh(user)
     return user_public(db, user, user, include_email=True)
 
 

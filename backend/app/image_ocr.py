@@ -2,13 +2,22 @@ import logging
 from threading import Lock
 from typing import Any
 
-from app.image_utils import InvalidImageError, decode_rgb_image
+from app.config import settings
+from app.image_utils import (
+    BoundedCache,
+    InvalidImageError,
+    decode_rgb_image,
+    downscale_image,
+    image_content_hash,
+    optimal_cpu_threads,
+)
 
 logger = logging.getLogger(__name__)
 
 _load_lock = Lock()
 _inference_lock = Lock()
 _ocr_engine: Any | None = None
+_result_cache: BoundedCache[str] = BoundedCache(maxsize=settings.image_inference_cache_size)
 
 MAX_OCR_CHARS = 2000
 
@@ -26,7 +35,11 @@ def get_ocr_engine():
                 try:
                     from rapidocr_onnxruntime import RapidOCR
 
-                    _ocr_engine = RapidOCR()
+                    threads = optimal_cpu_threads(0.5, minimum=1, maximum=4)
+                    try:
+                        _ocr_engine = RapidOCR(intra_op_num_threads=threads, inter_op_num_threads=1)
+                    except TypeError:
+                        _ocr_engine = RapidOCR()
                 except Exception as exc:
                     logger.exception("Could not initialize RapidOCR engine")
                     raise OCRUnavailableError("OCR engine is unavailable") from exc
@@ -37,16 +50,24 @@ def extract_text_from_image(content: bytes) -> str:
     """Extract readable text lines from uploaded image bytes."""
     import numpy as np
 
+    max_side = settings.image_ocr_max_side
     try:
-        image = decode_rgb_image(content)
+        image = decode_rgb_image(content, draft_size=(max_side, max_side))
     except InvalidImageError:
         raise
     except ImportError as exc:
         raise OCRUnavailableError("Pillow is unavailable") from exc
 
+    engine = get_ocr_engine()
+    content_hash = image_content_hash(content)
+    cached = _result_cache.get(engine, content_hash)
+    if cached is not None:
+        return cached
+
+    prepared = downscale_image(image, max_side)
     try:
         with _inference_lock:
-            result, _ = get_ocr_engine()(np.asarray(image))
+            result, _ = engine(np.asarray(prepared))
     except OCRUnavailableError:
         raise
     except Exception as exc:
@@ -54,6 +75,10 @@ def extract_text_from_image(content: bytes) -> str:
         raise OCRUnavailableError("OCR inference failed") from exc
 
     if not result:
-        return ""
-    lines = [str(item[1]).strip() for item in result if len(item) >= 2 and str(item[1]).strip()]
-    return "\n".join(lines)[:MAX_OCR_CHARS]
+        text = ""
+    else:
+        lines = [str(item[1]).strip() for item in result if len(item) >= 2 and str(item[1]).strip()]
+        text = "\n".join(lines)[:MAX_OCR_CHARS]
+
+    _result_cache.set(engine, content_hash, text)
+    return text

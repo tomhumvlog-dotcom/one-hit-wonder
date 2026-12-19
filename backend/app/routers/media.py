@@ -1,8 +1,12 @@
+import asyncio
+import logging
 import os
+import time
 import uuid
 from pathlib import Path
+from typing import Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
@@ -19,6 +23,7 @@ from app.image_safety import ImageSafetyUnavailableError, classify_image_safety
 from app.models import Media, User
 from app.schemas import MediaOut, Message
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/media", tags=["Media"])
 
 IMAGE_TYPES = {
@@ -35,6 +40,7 @@ ALLOWED_TYPES = IMAGE_TYPES | VIDEO_TYPES
 async def upload_media(
     request: Request,
     file: UploadFile = File(...),
+    purpose: Literal["post", "avatar"] = Query(default="post"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -52,38 +58,55 @@ async def upload_media(
     safety_score = None
     ocr_text = None
     if content_type in IMAGE_TYPES:
-        auth_checked = False
-        try:
-            result = await run_in_threadpool(classify_image, content)
-            is_ai_generated = result.is_ai_generated
-            ai_score = result.fake_score
-            auth_checked = True
-        except InvalidImageError as exc:
-            raise HTTPException(status_code=415, detail="Tệp tải lên không phải là ảnh hợp lệ") from exc
-        except ImageAuthenticityUnavailableError:
-            # Let uploads continue if the detector is temporarily unavailable;
-            # null means this image has not been classified.
-            is_ai_generated = None
-            ai_score = None
+        started_at = time.perf_counter()
+        if purpose == "avatar":
+            try:
+                safety_result = await run_in_threadpool(classify_image_safety, content)
+            except InvalidImageError:
+                raise HTTPException(status_code=415, detail="Tệp tải lên không phải là ảnh hợp lệ")
+            except (ImageSafetyUnavailableError, Exception):
+                safety_result = None
+            if safety_result is not None:
+                safety_label = safety_result.label
+                safety_score = safety_result.score
+                if (
+                    settings.moderation_enabled
+                    and safety_result.is_unsafe
+                    and safety_result.score >= settings.moderation_block_threshold
+                ):
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Ảnh đại diện có dấu hiệu nội dung không phù hợp.",
+                    )
+        else:
+            auth_task = run_in_threadpool(classify_image, content)
+            safety_task = run_in_threadpool(classify_image_safety, content)
+            ocr_task = run_in_threadpool(extract_text_from_image, content)
+            results = await asyncio.gather(auth_task, safety_task, ocr_task, return_exceptions=True)
+            auth_result, safety_result, extracted = results
 
-        try:
-            safety_result = await run_in_threadpool(classify_image_safety, content)
-            safety_label = safety_result.label
-            safety_score = safety_result.score
-        except InvalidImageError as exc:
-            if not auth_checked:
-                raise HTTPException(
-                    status_code=415, detail="Tệp tải lên không phải là ảnh hợp lệ"
-                ) from exc
-        except ImageSafetyUnavailableError:
-            safety_label = None
-            safety_score = None
+            if isinstance(auth_result, InvalidImageError) or (
+                isinstance(safety_result, InvalidImageError) and isinstance(auth_result, BaseException)
+            ):
+                raise HTTPException(status_code=415, detail="Tệp tải lên không phải là ảnh hợp lệ")
+            if isinstance(auth_result, ImageAuthenticityUnavailableError):
+                is_ai_generated = None
+                ai_score = None
+            elif isinstance(auth_result, BaseException):
+                is_ai_generated = None
+                ai_score = None
+            else:
+                is_ai_generated = auth_result.is_ai_generated
+                ai_score = auth_result.fake_score
 
-        try:
-            extracted = await run_in_threadpool(extract_text_from_image, content)
-            ocr_text = extracted or None
-        except (InvalidImageError, OCRUnavailableError):
-            ocr_text = None
+            if not isinstance(safety_result, (ImageSafetyUnavailableError, BaseException)):
+                safety_label = safety_result.label
+                safety_score = safety_result.score
+            if not isinstance(extracted, (InvalidImageError, OCRUnavailableError, BaseException)):
+                ocr_text = extracted or None
+
+        elapsed_ms = (time.perf_counter() - started_at) * 1000
+        logger.info("Analyzed %s image (%d bytes) in %.1f ms", purpose, len(content), elapsed_ms)
 
     suffix = ALLOWED_TYPES[content_type]
     filename = f"{uuid.uuid4().hex}{suffix}"

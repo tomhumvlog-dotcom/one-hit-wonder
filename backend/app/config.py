@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     image_authenticity_temperature: float = Field(default=2.0, gt=0)
     ai_generated_threshold: float = Field(default=0.85, ge=0, le=1)
     image_model_device: str = "cpu"
+    image_model_quantize: bool = True
+    image_model_preload: bool = True
+    image_authenticity_max_side: int = Field(default=512, ge=224, le=2048)
+    image_ocr_max_side: int = Field(default=1024, ge=256, le=4096)
+    image_inference_cache_size: int = Field(default=256, ge=0, le=2048)
     image_safety_model: str = "OwenElliott/image-safety-classifier-xs"
     image_safety_onnx_filename: str = "onnx/image-safety-classifier-xs.onnx"
     nsfw_threshold: float = Field(default=0.5, ge=0, le=1)

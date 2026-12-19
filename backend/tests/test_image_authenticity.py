@@ -53,3 +53,22 @@ def test_classify_image_wraps_inference_errors(monkeypatch):
 
     with pytest.raises(ImageAuthenticityUnavailableError):
         image_authenticity.classify_image(image_bytes())
+
+
+def test_classify_image_caches_repeated_identical_uploads(monkeypatch):
+    calls = 0
+
+    def fake_classifier(_):
+        nonlocal calls
+        calls += 1
+        return (0.91, 0.09)
+
+    monkeypatch.setattr(image_authenticity, "get_classifier", lambda: fake_classifier)
+    payload = image_bytes()
+
+    first = image_authenticity.classify_image(payload)
+    second = image_authenticity.classify_image(payload)
+
+    assert calls == 1
+    assert first == second
+    assert first.is_ai_generated is True

@@ -1,3 +1,6 @@
+import logging
+import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -10,6 +13,38 @@ from app.database import engine
 from app.routers import ai, auth, feed, media, moderation, notifications, posts, search, social, users
 from app.schemas import Health
 
+logger = logging.getLogger(__name__)
+
+
+def _preload_image_models() -> None:
+    """Warm up image inference models in a background thread so the first upload is fast."""
+    from app.image_authenticity import get_classifier
+    from app.image_ocr import get_ocr_engine
+    from app.image_safety import get_safety_classifier
+
+    for label, loader in (
+        ("image safety", get_safety_classifier),
+        ("image OCR", get_ocr_engine),
+        ("image authenticity", get_classifier),
+    ):
+        try:
+            loader()
+            logger.info("Preloaded %s model", label)
+        except Exception as exc:
+            logger.warning("Skipping %s preload: %s", label, exc)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if settings.image_model_preload and "sqlite" not in settings.database_url.lower():
+        threading.Thread(
+            target=_preload_image_models,
+            name="image-model-preload",
+            daemon=True,
+        ).start()
+    yield
+
+
 app = FastAPI(
     title=settings.app_name,
     version="1.0.0",
@@ -17,6 +52,7 @@ app = FastAPI(
     openapi_url=f"{settings.api_prefix}/openapi.json",
     docs_url="/docs",
     redoc_url="/redoc",
+    lifespan=lifespan,
 )
 
 app.add_middleware(

@@ -46,6 +46,7 @@ def register(data: UserCreate, db: Session = Depends(get_db)):
         email=email,
         username=username,
         display_name=(data.display_name or data.username).strip(),
+        display_name_completed=False,
         password_hash=hash_password(data.password),
     )
     db.add(user)

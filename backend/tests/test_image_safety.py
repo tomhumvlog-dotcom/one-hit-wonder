@@ -85,3 +85,30 @@ def test_upload_media_stores_ai_and_safety_scores(client, registered, monkeypatc
     assert payload["ai_score"] == pytest.approx(0.88)
     assert payload["safety_label"] == "nsfw"
     assert payload["safety_score"] == pytest.approx(0.91)
+
+
+def test_upload_avatar_skips_heavy_ai_and_ocr_models(client, registered, monkeypatch, test_upload_dir):
+    _, headers = registered
+    monkeypatch.setattr(media_router.settings, "upload_dir", str(test_upload_dir))
+
+    def should_not_run(_):
+        raise AssertionError("Heavy post-only inference should not run for avatar uploads")
+
+    monkeypatch.setattr(media_router, "classify_image", should_not_run)
+    monkeypatch.setattr(media_router, "extract_text_from_image", should_not_run)
+    monkeypatch.setattr(
+        media_router,
+        "classify_image_safety",
+        lambda _: ImageSafetyResult(nsfl_score=0.01, nsfw_score=0.02, sfw_score=0.97),
+    )
+
+    response = client.post(
+        "/api/v1/media?purpose=avatar",
+        headers=headers,
+        files={"file": ("avatar.png", png_bytes(), "image/png")},
+    )
+    assert response.status_code == 201, response.text
+    payload = response.json()
+    assert payload["is_ai_generated"] is None
+    assert payload["ocr_text"] is None
+    assert payload["safety_label"] == "sfw"

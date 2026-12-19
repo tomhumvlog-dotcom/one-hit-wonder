@@ -1,4 +1,4 @@
-import { Check, Grid3X3, Link as LinkIcon, MessageCircle, MoreHorizontal, Repeat2, UserPlus, X } from 'lucide-react';
+import { Check, Clapperboard, Grid3X3, Layers, Link as LinkIcon, MessageCircle, MoreHorizontal, Repeat2, UserPlus, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
@@ -133,6 +133,11 @@ export function ProfilePage() {
       <div className="profile-grid">{posts.map((post) => (
         <button className={post.media.length ? 'profile-tile' : 'profile-tile text-tile'} key={`${tab}-${post.id}`} onClick={() => setSelectedPost(post)} aria-label={`Xem bài viết của ${post.author.username}`}>
           {post.media[0]?.mime_type.startsWith('video/') ? <video src={post.media[0].url} muted /> : post.media[0] ? <img src={post.media[0].url} alt="" loading="lazy" /> : <span>{post.content}</span>}
+          {post.media.length > 1 ? (
+            <span className="tile-media-badge" aria-label={`${post.media.length} tệp đính kèm`}><Layers size={14} /><span>{post.media.length}</span></span>
+          ) : post.media[0]?.mime_type.startsWith('video/') ? (
+            <span className="tile-media-badge" aria-label="Video"><Clapperboard size={14} /></span>
+          ) : null}
           <i><HeartCount count={post.likes_count} /><MessageCircle /> {post.replies_count}</i>
         </button>
       ))}</div>

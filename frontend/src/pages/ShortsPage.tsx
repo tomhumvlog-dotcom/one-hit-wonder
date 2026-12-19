@@ -12,6 +12,7 @@ function ShortCard({ initial }: { initial: Post }) {
   const [muted, setMuted] = useState(true);
   const [playing, setPlaying] = useState(false);
   const [repliesOpen, setRepliesOpen] = useState(false);
+  const [sharedNotice, setSharedNotice] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
@@ -50,10 +51,15 @@ function ShortCard({ initial }: { initial: Post }) {
   const share = async () => {
     const url = `${window.location.origin}/posts/${post.id}`;
     if (navigator.share) await navigator.share({ title: `Short của @${post.author.username}`, text: post.content, url }).catch(() => null);
-    else await navigator.clipboard.writeText(url);
+    else {
+      await navigator.clipboard.writeText(url).catch(() => null);
+      setSharedNotice(true);
+      window.setTimeout(() => setSharedNotice(false), 2000);
+    }
   };
 
   const video = post.media[0];
+  if (!video) return null;
   return (
     <article className="short-card">
       <div className="short-stage">
@@ -63,6 +69,7 @@ function ShortCard({ initial }: { initial: Post }) {
         <div className="short-copy">
           <Link to={`/${post.author.username}`} className="short-author"><Avatar user={post.author} size={38} /><b>{post.author.username}</b>{post.author.is_verified && <i>✓</i>}</Link>
           {post.content && <p>{post.content}</p>}
+          {sharedNotice && <span className="short-toast" role="status">Đã sao chép liên kết short!</span>}
           <Link className="short-detail-link" to={`/posts/${post.id}`}>Chi tiết và tùy chọn bài viết</Link>
         </div>
         <div className="short-actions">

@@ -58,7 +58,7 @@ export function DisplayNamePage() {
     try {
       const body = new FormData();
       body.append('file', blob, 'avatar.jpg');
-      const uploaded = await api<Media>('/media', { method: 'POST', body });
+      const uploaded = await api<Media>('/media?purpose=avatar', { method: 'POST', body });
       setAvatarUrl(uploaded.url);
       setAvatarFile(null);
     } catch (reason) {

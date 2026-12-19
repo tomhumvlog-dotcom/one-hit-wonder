@@ -4,13 +4,23 @@ from threading import Lock
 from typing import Any
 
 from app.config import settings
-from app.image_utils import InvalidImageError, decode_rgb_image
+from app.image_utils import (
+    BoundedCache,
+    InvalidImageError,
+    decode_rgb_image,
+    downscale_image,
+    image_content_hash,
+    optimal_cpu_threads,
+)
 
 logger = logging.getLogger(__name__)
 
 _load_lock = Lock()
 _inference_lock = Lock()
 _classifier: Any | None = None
+_result_cache: BoundedCache[tuple[float, float]] = BoundedCache(
+    maxsize=settings.image_inference_cache_size
+)
 
 __all__ = [
     "ImageAuthenticityResult",
@@ -47,6 +57,15 @@ def _resolve_fake_label_index(label2id: dict[str, int] | None) -> int:
     return 1
 
 
+def _resolve_device(device_name: str):
+    import torch
+
+    normalized = (device_name or "cpu").strip().lower()
+    if normalized == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    return torch.device(normalized)
+
+
 class _OpenFakeAuthenticityClassifier:
     """Wrapper around OpenFake SwinV2-Base (+ optional text-graphics LoRA) detector."""
 
@@ -60,21 +79,44 @@ class _OpenFakeAuthenticityClassifier:
         import torch
         from transformers import AutoImageProcessor, AutoModelForImageClassification
 
-        self.device = torch.device(device_name)
+        self.device = _resolve_device(device_name)
         self.temperature = temperature
-        self.processor = AutoImageProcessor.from_pretrained(model_id)
+        if self.device.type == "cpu":
+            try:
+                torch.set_num_threads(optimal_cpu_threads(0.75, minimum=1, maximum=6))
+            except Exception:
+                pass
+
+        try:
+            self.processor = AutoImageProcessor.from_pretrained(model_id, use_fast=True)
+        except Exception:
+            self.processor = AutoImageProcessor.from_pretrained(model_id)
+
         model = AutoModelForImageClassification.from_pretrained(model_id)
         if lora_id and lora_id.strip():
             from peft import PeftModel
 
             model = PeftModel.from_pretrained(model, lora_id.strip()).merge_and_unload()
-        self.model = model.to(self.device).eval()
+
+        model = model.to(self.device).eval()
+
+        if self.device.type == "cpu" and settings.image_model_quantize:
+            try:
+                model = torch.ao.quantization.quantize_dynamic(
+                    model, {torch.nn.Linear}, dtype=torch.qint8
+                )
+                logger.info("Applied dynamic INT8 quantization to image authenticity model on CPU")
+            except Exception as exc:
+                logger.warning("Skipping dynamic quantization for authenticity model: %s", exc)
+
+        self.model = model
         self.fake_index = _resolve_fake_label_index(getattr(self.model.config, "label2id", None))
 
     def __call__(self, image) -> tuple[float, float]:
         import torch
 
-        inputs = self.processor(images=image, return_tensors="pt")
+        prepared = downscale_image(image, settings.image_authenticity_max_side)
+        inputs = self.processor(images=prepared, return_tensors="pt")
         inputs = {key: value.to(self.device) for key, value in inputs.items()}
         with torch.inference_mode():
             logits = self.model(**inputs).logits
@@ -111,17 +153,25 @@ def get_classifier():
 
 def classify_image(content: bytes) -> ImageAuthenticityResult:
     """Classify uploaded image bytes as AI-generated vs authentic."""
+    max_side = settings.image_authenticity_max_side
     try:
-        image = decode_rgb_image(content)
+        image = decode_rgb_image(content, draft_size=(max_side * 2, max_side * 2))
     except InvalidImageError:
         raise
     except ImportError as exc:
         logger.exception("Pillow is unavailable")
         raise ImageAuthenticityUnavailableError("Image decoder is unavailable") from exc
 
+    classifier = get_classifier()
+    content_hash = image_content_hash(content)
+    cached = _result_cache.get(classifier, content_hash)
+    if cached is not None:
+        fake_score, real_score = cached
+        return ImageAuthenticityResult(fake_score=fake_score, real_score=real_score)
+
     try:
         with _inference_lock:
-            fake_score, real_score = get_classifier()(image)
+            fake_score, real_score = classifier(image)
     except ImageAuthenticityUnavailableError:
         raise
     except Exception as exc:
@@ -130,4 +180,5 @@ def classify_image(content: bytes) -> ImageAuthenticityResult:
             "Image authenticity model is unavailable"
         ) from exc
 
+    _result_cache.set(classifier, content_hash, (fake_score, real_score))
     return ImageAuthenticityResult(fake_score=fake_score, real_score=real_score)

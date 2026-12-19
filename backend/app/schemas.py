@@ -1,3 +1,4 @@
+import re
 import uuid
 from datetime import datetime
 from typing import Literal
@@ -20,6 +21,40 @@ class UserCreate(BaseModel):
     username: str = Field(min_length=3, max_length=30, pattern=r"^[a-zA-Z0-9_.]+$")
     display_name: str | None = Field(default=None, min_length=1, max_length=80)
     password: str = Field(min_length=8, max_length=128)
+
+
+class OnboardingProfileUpdate(BaseModel):
+    display_name: str = Field(min_length=6, max_length=16, pattern=r"^[a-zA-Z0-9._]+$")
+    phone_number: str | None = Field(default=None, max_length=32)
+    avatar_url: str | None = Field(default=None, max_length=500)
+
+    @field_validator("display_name")
+    @classmethod
+    def validate_display_name(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 6 or len(value) > 16 or not any(char.isalnum() for char in value):
+            raise ValueError("Tên hiển thị phải dài 6–16 ký tự và chứa chữ hoặc số")
+        tokens = [token for token in re.split(r"[._]+", value.lower()) if token]
+        reserved = {
+            "admin", "administrator", "moderator", "mod", "official", "verified",
+            "doctor", "professor", "phd", "mba", "master", "bachelor", "thạc", "sĩ",
+            "tiến", "giáo", "giảng", "fuck", "shit", "bitch", "bastard", "asshole",
+            "địt", "đụ", "đéo", "đm", "dm", "lồn", "cặc", "buồi", "cc",
+        }
+        if any(token in reserved or re.match(r"^(dr|prof|mr|mrs|ms)(?:[a-z].*)?$", token) for token in tokens):
+            raise ValueError("Tên hiển thị không được chứa chức danh hoặc từ bị cấm")
+        return value
+
+    @field_validator("phone_number")
+    @classmethod
+    def validate_phone_number(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        value = value.strip()
+        digits = "".join(char for char in value if char.isdigit())
+        if not re.fullmatch(r"\+?[0-9().\- ]+", value) or not 7 <= len(digits) <= 15:
+            raise ValueError("Số điện thoại cần có 7–15 chữ số và định dạng hợp lệ")
+        return value
 
 
 class LoginRequest(BaseModel):
@@ -78,6 +113,8 @@ class UserMe(UserPublic):
     email: EmailStr
     ai_assistant_enabled: bool = False
     has_google_api_key: bool = False
+    display_name_completed: bool = True
+    phone_number: str | None = None
 
 
 class TokenPair(BaseModel):
